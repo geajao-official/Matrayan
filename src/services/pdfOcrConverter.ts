@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import pdfWorkerUrl from '../workers/pdf.worker.ts?worker&url';
 import { createWorker } from 'tesseract.js';
 import { repairExtractedBangla } from './banglaDecoder';
 import { offlineLibrary } from './offlineLibrary';
