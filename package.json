@@ -2,6 +2,8 @@
   "name": "react-example",
   "private": true,
   "version": "1.0.0",
+  "description": "Offline classroom whiteboard, books, PDF reader, slides player, and 3D lab desktop app.",
+  "author": "MATRAYAN BOARD",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

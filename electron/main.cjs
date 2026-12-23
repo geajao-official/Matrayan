@@ -87,7 +87,7 @@ function startStaticServer(preferredPort) {
 async function createWindow(port) {
   Menu.setApplicationMenu(null);
 
-  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconPath = path.join(__dirname, 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1366,
     height: 820,

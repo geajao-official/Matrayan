@@ -12,8 +12,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
+set CSC_IDENTITY_AUTO_DISCOVERY=false
+
 echo [1/4] Installing project dependencies...
-call npm install
+call npm install --legacy-peer-deps
 if errorlevel 1 goto :err
 
 echo [2/4] Building app bundle...
@@ -21,7 +23,7 @@ call npm run build
 if errorlevel 1 goto :err
 
 echo [3/4] Installing Electron packager...
-call npm install --no-save electron electron-builder
+call npm install --no-save --legacy-peer-deps electron electron-builder
 if errorlevel 1 goto :err
 
 echo [4/4] Packaging Windows .exe (Installer + Portable)...
