@@ -12,6 +12,7 @@ files:
   - "!node_modules/**/*"
 win:
   icon: electron/icon.png
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch:
