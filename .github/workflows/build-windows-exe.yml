@@ -7,6 +7,9 @@ on:
       - main
       - master
 
+permissions:
+  contents: read
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -22,6 +25,75 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Download large PDFs & songs from GitHub Releases (supports up to 2 GB per file)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/vnd.github+json"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+          $dlHeaders = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = "application/octet-stream"
+            "X-GitHub-Api-Version" = "2022-11-28"
+          }
+
+          New-Item -ItemType Directory -Force -Path "books/class-9-10" | Out-Null
+          New-Item -ItemType Directory -Force -Path "songs" | Out-Null
+
+          $releases = @()
+          try {
+            $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases?per_page=30" -Headers $headers
+          } catch {
+            Write-Host "Could not query GitHub Releases (skipping): $($_.Exception.Message)"
+            $releases = @()
+          }
+
+          $bookRelease = $releases | Where-Object { $_.tag_name -eq "books-pack" } | Select-Object -First 1
+          if (-not $bookRelease) {
+            $bookRelease = $releases | Where-Object { $_.tag_name -like "books-*" } | Select-Object -First 1
+          }
+
+          if ($bookRelease -and $bookRelease.assets) {
+            Write-Host "Found books release '$($bookRelease.tag_name)' with $($bookRelease.assets.Count) asset(s)."
+            foreach ($asset in $bookRelease.assets) {
+              $name = $asset.name
+              $lower = $name.ToLower()
+              if ($lower.EndsWith(".pdf") -or $lower -eq "books.json") {
+                $dest = Join-Path "books/class-9-10" $name
+                Write-Host " - Downloading $name ($([math]::Round($asset.size / 1MB, 2)) MB)..."
+                Invoke-WebRequest -Uri $asset.url -Headers $dlHeaders -OutFile $dest
+              }
+            }
+          } else {
+            Write-Host "No 'books-pack' release found. Using only PDFs committed in books/."
+          }
+
+          $songRelease = $releases | Where-Object { $_.tag_name -eq "songs-pack" } | Select-Object -First 1
+          if (-not $songRelease) {
+            $songRelease = $releases | Where-Object { $_.tag_name -like "songs-*" } | Select-Object -First 1
+          }
+
+          $songExts = @(".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".webm", ".opus", ".jpg", ".jpeg", ".png", ".webp")
+          if ($songRelease -and $songRelease.assets) {
+            Write-Host "Found songs release '$($songRelease.tag_name)' with $($songRelease.assets.Count) asset(s)."
+            foreach ($asset in $songRelease.assets) {
+              $name = $asset.name
+              $lower = $name.ToLower()
+              $ext = [System.IO.Path]::GetExtension($lower)
+              if ($songExts -contains $ext -or $lower -eq "songs.json") {
+                $dest = Join-Path "songs" $name
+                Write-Host " - Downloading $name ($([math]::Round($asset.size / 1MB, 2)) MB)..."
+                Invoke-WebRequest -Uri $asset.url -Headers $dlHeaders -OutFile $dest
+              }
+            }
+          } else {
+            Write-Host "No 'songs-pack' release found. Using only audio files committed in songs/."
+          }
 
       - name: Remove Linux lockfile and install Windows dependencies
         shell: pwsh
@@ -54,7 +126,7 @@ jobs:
           $pdfs = Get-ChildItem -Path "books" -Filter "*.pdf" -Recurse -ErrorAction SilentlyContinue
           Write-Host "Bundled PDFs found in books/: $($pdfs.Count)"
           $pdfs | ForEach-Object { Write-Host " - $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
-          $songs = Get-ChildItem -Path "songs" -Include "*.mp3","*.wav","*.m4a","*.ogg","*.flac","*.aac","*.webm" -Recurse -ErrorAction SilentlyContinue
+          $songs = Get-ChildItem -Path "songs" -Include "*.mp3","*.wav","*.m4a","*.ogg","*.flac","*.aac","*.webm","*.opus" -Recurse -ErrorAction SilentlyContinue
           Write-Host "Bundled songs found in songs/: $($songs.Count)"
           $songs | ForEach-Object { Write-Host " - $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
           Write-Host "All build inputs verified."

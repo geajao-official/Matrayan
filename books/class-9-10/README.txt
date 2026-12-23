@@ -1,32 +1,27 @@
-MATRAYAN BOARD - Built-in Class 9-10 Books Folder
-===================================================
+MATRAYAN BOARD — BUNDLED CLASS 9-10 BOOKS (SUPPORTS 25 MB - 2 GB PDFs)
+=======================================================================
 
-How to bake Class 9-10 PDF books INSIDE the Windows .exe:
+GitHub's web uploader limits files to 25 MB, and git limits files to 100 MB.
+For Class 9-10 PDFs that are 25-102 MB (or even up to 2 GB each), use a
+GitHub Release instead!
 
-1. Put all your Class 9-10 .pdf files directly inside this folder:
-   books/class-9-10/
+RECOMMENDED METHOD FOR LARGE PDFs (25 MB - 2 GB per file, no command line):
+1. Open your GitHub repo -> click "Releases" on the right -> "Create a new release"
+   (or "Draft a new release").
+2. Choose tag:  books-pack   (any tag starting with "books-" also works).
+3. Give it any title (e.g. "Class 9-10 Books Pack").
+4. Drag & drop ALL your large Class 9-10 .pdf files (up to 2 GB each!) into the
+   "Attach binaries by dropping them here" box.
+   - Optional: you can also attach a books.json exported from Settings for
+     custom Bangla/English book titles.
+5. Click "Publish release".
+6. Go to "Actions" -> "Build Windows EXE" -> "Run workflow".
+   The build automatically downloads every PDF from the "books-pack" release
+   and packs them straight inside MATRAYAN-BOARD-Setup-1.0.0.exe!
 
-   Example:
-   - books/class-9-10/Physics.pdf
-   - books/class-9-10/Chemistry.pdf
-   - books/class-9-10/Biology.pdf
-   - books/class-9-10/General_Math.pdf
-   - books/class-9-10/Higher_Math.pdf
-   - books/class-9-10/English_For_Today.pdf
-   - books/class-9-10/Bangla_Sahitto.pdf
-   - books/class-9-10/ICT.pdf
+Note for files under 25 MB:
+- You can also upload small PDFs directly into this books/class-9-10/ folder.
 
-   (Optional) You can also edit books/class-9-10/books.json to set custom
-   Bangla titles or subjects for each PDF filename.
-
-2. Push to GitHub (or upload the PDFs directly inside books/class-9-10/ on GitHub).
-   The "Build Windows EXE" workflow will automatically package every PDF inside
-   both MATRAYAN-BOARD-Setup-1.0.0.exe and MATRAYAN-BOARD-Portable-1.0.0.exe.
-
-3. After installing the .exe on any PC, all those Class 9-10 books will
-   already be inside PDF Reader, Offline Quiz AI, OCR Converter, and Settings
-   — 100% offline with no manual upload needed!
-
-Note: Large PDFs on GitHub web upload must be under 25 MB (or up to 100 MB via git).
-If a book is larger than 25 MB, copy it into the installed app's
-"resources/books/class-9-10/" folder (use Settings -> Open Books Folder).
+Adding/updating books later without rebuilding:
+- Open the installed app -> Settings -> "Open Books Folder" -> copy PDFs into
+  resources/books/class-9-10/ and click "Refresh".

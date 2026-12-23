@@ -156,7 +156,8 @@ function scanBundledBooks() {
 
       const relPath = path.relative(BOOKS_DIR, fullPath).split(path.sep).join('/');
       const ov = overrides[entry.name.toLowerCase()] || {};
-      const defaultTitle = entry.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim();
+      const rawTitle = entry.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim();
+      const defaultTitle = rawTitle.includes(' ') ? rawTitle : rawTitle.replace(/\./g, ' ').trim();
       const grade =
         ov.grade === 'Class 7' || ov.grade === 'Class 8' || ov.grade === 'Class 9-10'
           ? ov.grade
@@ -203,7 +204,8 @@ function readSongsManifestOverrides(dirPath) {
 }
 
 function parseSongName(fileName) {
-  const base = fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+  const raw = fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+  const base = raw.includes(' ') ? raw : raw.replace(/\./g, ' ').trim();
   const dashIdx = base.indexOf(' - ');
   if (dashIdx > 0 && dashIdx < base.length - 3) {
     return {

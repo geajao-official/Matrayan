@@ -623,13 +623,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 Built-in Class 9–10 Books (Fixed Inside EXE)
               </p>
               <p className="text-[11px] text-neutral-600 leading-relaxed">
-                Put your PDF files inside{' '}
-                <span className="font-mono font-semibold text-neutral-900">
-                  {typeof window !== 'undefined' && window.desktopApp?.isDesktop
-                    ? 'resources/books/class-9-10'
-                    : 'books/class-9-10/'}
-                </span>{' '}
-                before running the Windows EXE build so they are installed automatically inside the app.
+                {typeof window !== 'undefined' && window.desktopApp?.isDesktop ? (
+                  <>
+                    Built-in PDFs live inside{' '}
+                    <span className="font-mono font-semibold text-neutral-900">
+                      resources/books/class-9-10
+                    </span>
+                    . For large 25–102 MB PDFs when building on GitHub, attach them to a Release tagged{' '}
+                    <span className="font-mono font-semibold text-neutral-900">books-pack</span>.
+                  </>
+                ) : (
+                  <>
+                    Upload PDFs over 25 MB (up to 2 GB each) to a GitHub Release tagged{' '}
+                    <span className="font-mono font-semibold text-neutral-900">books-pack</span>{' '}
+                    (or place smaller PDFs in{' '}
+                    <span className="font-mono font-semibold text-neutral-900">
+                      books/class-9-10/
+                    </span>
+                    ) — the Windows EXE build packs them automatically.
+                  </>
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
