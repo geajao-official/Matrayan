@@ -46,7 +46,7 @@ jobs:
       - name: Build Windows EXE (Installer + Portable)
         shell: pwsh
         run: |
-          npx electron-builder --win nsis portable --x64 --publish never -c.electronVersion=33.4.5
+          npx electron-builder --win nsis portable --x64 --publish never
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error::electron-builder failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE

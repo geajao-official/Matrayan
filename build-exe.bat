@@ -28,7 +28,7 @@ call npm install --no-save --legacy-peer-deps electron@33.4.5 electron-builder@2
 if errorlevel 1 goto :err
 
 echo [4/4] Packaging Windows .exe (Installer + Portable)...
-call npx electron-builder --win nsis portable --x64 --publish never -c.electronVersion=33.4.5
+call npx electron-builder --win nsis portable --x64 --publish never
 if errorlevel 1 goto :err
 
 echo.
