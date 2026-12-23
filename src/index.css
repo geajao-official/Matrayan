@@ -1,0 +1,374 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    font-family: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    background-color: #fafafa;
+    color: #171717;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+}
+
+/* ============================================================
+   UI THEMES: Semi-Dark, Dark, and Future Mode
+   ============================================================ */
+html[data-ui-theme="semi-dark"] body {
+  background-color: #20242d;
+  color: #eceff4;
+}
+html[data-ui-theme="semi-dark"] .bg-white {
+  background-color: #2a2f3a !important;
+  color: #eceff4 !important;
+}
+html[data-ui-theme="semi-dark"] .bg-neutral-50 {
+  background-color: #20242d !important;
+  color: #e5e9f0 !important;
+}
+html[data-ui-theme="semi-dark"] .bg-neutral-100 {
+  background-color: #343b48 !important;
+  color: #eceff4 !important;
+}
+html[data-ui-theme="semi-dark"] .border-neutral-200,
+html[data-ui-theme="semi-dark"] .border-neutral-100,
+html[data-ui-theme="semi-dark"] .border-neutral-300 {
+  border-color: #3f4756 !important;
+}
+html[data-ui-theme="semi-dark"] .divide-neutral-200 > :not([hidden]) ~ :not([hidden]),
+html[data-ui-theme="semi-dark"] .divide-neutral-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #3f4756 !important;
+}
+html[data-ui-theme="semi-dark"] .text-neutral-900,
+html[data-ui-theme="semi-dark"] .text-neutral-800 {
+  color: #f3f4f6 !important;
+}
+html[data-ui-theme="semi-dark"] .text-neutral-700,
+html[data-ui-theme="semi-dark"] .text-neutral-600 {
+  color: #cbd5e1 !important;
+}
+html[data-ui-theme="semi-dark"] .text-neutral-500,
+html[data-ui-theme="semi-dark"] .text-neutral-400 {
+  color: #94a3b8 !important;
+}
+html[data-ui-theme="semi-dark"] .bg-neutral-900,
+html[data-ui-theme="semi-dark"] .bg-neutral-900.text-white {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+html[data-ui-theme="semi-dark"] .bg-neutral-900 .text-white,
+html[data-ui-theme="semi-dark"] [data-sliding-tab-active="true"] {
+  color: #0f172a !important;
+}
+html[data-ui-theme="semi-dark"] .hover\:bg-neutral-100:hover,
+html[data-ui-theme="semi-dark"] .hover\:bg-neutral-50:hover {
+  background-color: #3f4756 !important;
+}
+html[data-ui-theme="semi-dark"] .hover\:bg-neutral-800:hover {
+  background-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+html[data-ui-theme="semi-dark"] .hover\:text-neutral-900:hover {
+  color: #f8fafc !important;
+}
+html[data-ui-theme="semi-dark"] input,
+html[data-ui-theme="semi-dark"] select,
+html[data-ui-theme="semi-dark"] textarea {
+  background-color: #20242d !important;
+  color: #f3f4f6 !important;
+  border-color: #4b5563 !important;
+}
+
+/* Dark Mode */
+html[data-ui-theme="dark"] body {
+  background-color: #0b0e14;
+  color: #f1f5f9;
+}
+html[data-ui-theme="dark"] .bg-white {
+  background-color: #131822 !important;
+  color: #f1f5f9 !important;
+}
+html[data-ui-theme="dark"] .bg-neutral-50 {
+  background-color: #0b0e14 !important;
+  color: #e2e8f0 !important;
+}
+html[data-ui-theme="dark"] .bg-neutral-100 {
+  background-color: #1c2331 !important;
+  color: #f1f5f9 !important;
+}
+html[data-ui-theme="dark"] .border-neutral-200,
+html[data-ui-theme="dark"] .border-neutral-100,
+html[data-ui-theme="dark"] .border-neutral-300 {
+  border-color: #252f42 !important;
+}
+html[data-ui-theme="dark"] .divide-neutral-200 > :not([hidden]) ~ :not([hidden]),
+html[data-ui-theme="dark"] .divide-neutral-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #252f42 !important;
+}
+html[data-ui-theme="dark"] .text-neutral-900,
+html[data-ui-theme="dark"] .text-neutral-800 {
+  color: #f8fafc !important;
+}
+html[data-ui-theme="dark"] .text-neutral-700,
+html[data-ui-theme="dark"] .text-neutral-600 {
+  color: #cbd5e1 !important;
+}
+html[data-ui-theme="dark"] .text-neutral-500,
+html[data-ui-theme="dark"] .text-neutral-400 {
+  color: #64748b !important;
+}
+html[data-ui-theme="dark"] .bg-neutral-900,
+html[data-ui-theme="dark"] .bg-neutral-900.text-white {
+  background-color: #f1f5f9 !important;
+  color: #090d16 !important;
+}
+html[data-ui-theme="dark"] .bg-neutral-900 .text-white,
+html[data-ui-theme="dark"] [data-sliding-tab-active="true"] {
+  color: #090d16 !important;
+}
+html[data-ui-theme="dark"] .hover\:bg-neutral-100:hover,
+html[data-ui-theme="dark"] .hover\:bg-neutral-50:hover {
+  background-color: #252f42 !important;
+}
+html[data-ui-theme="dark"] .hover\:bg-neutral-800:hover {
+  background-color: #e2e8f0 !important;
+  color: #090d16 !important;
+}
+html[data-ui-theme="dark"] .hover\:text-neutral-900:hover {
+  color: #f8fafc !important;
+}
+html[data-ui-theme="dark"] input,
+html[data-ui-theme="dark"] select,
+html[data-ui-theme="dark"] textarea {
+  background-color: #0b0e14 !important;
+  color: #f8fafc !important;
+  border-color: #334155 !important;
+}
+
+/* Future Mode (obsidian + cyan neon glass aesthetic) */
+html[data-ui-theme="future"] body {
+  background-color: #050a14;
+  color: #e0f7ff;
+}
+html[data-ui-theme="future"] .bg-white {
+  background-color: #0a1426 !important;
+  color: #e0f7ff !important;
+  border-color: rgba(34, 211, 238, 0.25) !important;
+}
+html[data-ui-theme="future"] .bg-neutral-50 {
+  background-color: #050a14 !important;
+  color: #cffafe !important;
+}
+html[data-ui-theme="future"] .bg-neutral-100 {
+  background-color: #0f203b !important;
+  color: #a5f3fc !important;
+}
+html[data-ui-theme="future"] .border-neutral-200,
+html[data-ui-theme="future"] .border-neutral-100,
+html[data-ui-theme="future"] .border-neutral-300 {
+  border-color: rgba(34, 211, 238, 0.28) !important;
+}
+html[data-ui-theme="future"] .divide-neutral-200 > :not([hidden]) ~ :not([hidden]),
+html[data-ui-theme="future"] .divide-neutral-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: rgba(34, 211, 238, 0.2) !important;
+}
+html[data-ui-theme="future"] .text-neutral-900,
+html[data-ui-theme="future"] .text-neutral-800 {
+  color: #ecfeff !important;
+}
+html[data-ui-theme="future"] .text-neutral-700,
+html[data-ui-theme="future"] .text-neutral-600 {
+  color: #67e8f9 !important;
+}
+html[data-ui-theme="future"] .text-neutral-500,
+html[data-ui-theme="future"] .text-neutral-400 {
+  color: #38bdf8 !important;
+}
+html[data-ui-theme="future"] .bg-neutral-900,
+html[data-ui-theme="future"] .bg-neutral-900.text-white {
+  background-color: #06b6d4 !important;
+  color: #02101a !important;
+  box-shadow: 0 0 14px rgba(6, 182, 212, 0.35);
+}
+html[data-ui-theme="future"] .bg-neutral-900 .text-white,
+html[data-ui-theme="future"] [data-sliding-tab-active="true"] {
+  color: #02101a !important;
+}
+html[data-ui-theme="future"] .hover\:bg-neutral-100:hover,
+html[data-ui-theme="future"] .hover\:bg-neutral-50:hover {
+  background-color: #162c50 !important;
+}
+html[data-ui-theme="future"] .hover\:bg-neutral-800:hover {
+  background-color: #22d3ee !important;
+  color: #02101a !important;
+}
+html[data-ui-theme="future"] .hover\:text-neutral-900:hover {
+  color: #ecfeff !important;
+}
+html[data-ui-theme="future"] input,
+html[data-ui-theme="future"] select,
+html[data-ui-theme="future"] textarea {
+  background-color: #050a14 !important;
+  color: #ecfeff !important;
+  border-color: rgba(34, 211, 238, 0.38) !important;
+}
+
+/* Keep canvas backgrounds crisp inside dark themes */
+html[data-ui-theme] canvas[data-whiteboard-canvas="main"] {
+  background-color: transparent !important;
+}
+
+/* Touch action control for stylus and smartboard canvas */
+.touch-canvas {
+  touch-action: none;
+}
+
+/* Hide scrollbars cleanly where needed */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Minimal neutral scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d4d4d4;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a3a3a3;
+}
+
+/* ============================================================
+   Arrow Button (.btn-arrow)
+   ============================================================ */
+.btn-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: #0f766e;
+  color: #fff;
+  padding: 0.75rem 1.25rem;
+  border: 0;
+  border-radius: 0.5rem;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.btn-arrow:hover {
+  background: #115e59;
+  box-shadow: 0 6px 16px -6px rgba(15, 118, 110, 0.55);
+}
+
+.btn-arrow:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-arrow span {
+  display: inline-block;
+  transition: transform 0.2s ease;
+}
+
+.btn-arrow:hover span {
+  transform: translateX(4px);
+}
+
+html[data-ui-theme="future"] .btn-arrow {
+  background: #0d9488;
+  color: #ecfeff;
+  box-shadow: 0 0 14px rgba(20, 184, 166, 0.35);
+}
+
+html[data-ui-theme="future"] .btn-arrow:hover {
+  background: #14b8a6;
+  color: #02101a;
+}
+
+/* ============================================================
+   Liquid Spreading Theme Ripple (View Transitions + Wave Ring)
+   ============================================================ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+@keyframes theme-liquid-ring {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.75;
+    border-width: 18px;
+  }
+  55% {
+    opacity: 0.42;
+    border-width: 6px;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+    border-width: 1px;
+  }
+}
+
+@keyframes theme-liquid-fill {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(0.75);
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+  }
+}
+
+.theme-liquid-ring {
+  position: fixed;
+  pointer-events: none;
+  z-index: 10000;
+  border-radius: 9999px;
+  border-style: solid;
+  will-change: transform, opacity;
+  animation: theme-liquid-ring 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.theme-liquid-fill {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9998;
+  border-radius: 9999px;
+  will-change: transform, opacity;
+  animation: theme-liquid-fill 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+

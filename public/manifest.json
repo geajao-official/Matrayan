@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "MATRAYAN BOARD",
+  "short_name": "MATRAYAN",
+  "description": "Offline classroom whiteboard, PDF reader, PPTX presentation player, and book library.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#171717",
+  "background_color": "#fafafa",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "MATRAYAN BOARD",
+  "description": "Offline classroom whiteboard, PDF reader, PPTX slideshow player, and book library with stylus-friendly tools and tactile interactions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

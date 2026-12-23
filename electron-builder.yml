@@ -1,0 +1,30 @@
+appId: com.matrayan.board
+productName: MATRAYAN BOARD
+copyright: Copyright © MATRAYAN BOARD
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - electron/**/*
+  - build/icon.png
+  - package.json
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MATRAYAN BOARD
+  artifactName: MATRAYAN-BOARD-Setup-${version}.exe
+portable:
+  artifactName: MATRAYAN-BOARD-Portable-${version}.exe

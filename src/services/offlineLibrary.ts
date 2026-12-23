@@ -1,0 +1,295 @@
+import { NCTBGrade, SlideDeck, UploadedBook } from '../types';
+
+const DB_NAME = 'nctb_smartboard_library_v1';
+const DB_VERSION = 2;
+const STORE_BOOKS = 'books';
+const STORE_DECKS = 'decks';
+const STORE_OCR = 'ocr_pages';
+
+interface StoredBookRecord extends UploadedBook {
+  blob: Blob;
+}
+
+export interface StoredOcrPage {
+  key: string; // `${bookKey}::${pdfPage}`
+  bookKey: string;
+  pdfPage: number;
+  text: string;
+  lang: string;
+  updatedAt: number;
+}
+
+function openLibraryDB(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE_BOOKS)) {
+        db.createObjectStore(STORE_BOOKS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_DECKS)) {
+        db.createObjectStore(STORE_DECKS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_OCR)) {
+        const ocrStore = db.createObjectStore(STORE_OCR, { keyPath: 'key' });
+        ocrStore.createIndex('bookKey', 'bookKey', { unique: false });
+      }
+    };
+
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        if (
+          typeof localStorage !== 'undefined' &&
+          !localStorage.getItem('ocr_fix_kar_v2') &&
+          db.objectStoreNames.contains(STORE_OCR)
+        ) {
+          const tx = db.transaction(STORE_OCR, 'readwrite');
+          tx.objectStore(STORE_OCR).clear();
+          tx.oncomplete = () => {
+            try {
+              localStorage.setItem('ocr_fix_kar_v2', '1');
+            } catch {
+              // ignore storage errors
+            }
+          };
+        }
+      } catch {
+        // ignore migration errors
+      }
+      resolve(db);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
+export const offlineLibrary = {
+  async getAllUploadedBooks(): Promise<UploadedBook[]> {
+    try {
+      const db = await openLibraryDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_BOOKS, 'readonly');
+        const store = tx.objectStore(STORE_BOOKS);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const records = (req.result as StoredBookRecord[]) || [];
+          // Return metadata sorted newest first
+          const list: UploadedBook[] = records
+            .map(({ blob: _blob, ...meta }) => meta)
+            .sort((a, b) => b.uploadedAt - a.uploadedAt);
+          resolve(list);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    } catch (err) {
+      console.warn('IndexedDB unavailable for books:', err);
+      return [];
+    }
+  },
+
+  async saveUploadedBook(
+    params: {
+      title: string;
+      grade: NCTBGrade;
+      subject: string;
+    },
+    file: File
+  ): Promise<UploadedBook> {
+    const db = await openLibraryDB();
+    const record: StoredBookRecord = {
+      id: `book_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      title: params.title.trim() || file.name.replace(/\.pdf$/i, ''),
+      grade: params.grade,
+      subject: params.subject.trim() || 'General',
+      fileName: file.name,
+      fileSize: file.size,
+      uploadedAt: Date.now(),
+      blob: file,
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_BOOKS, 'readwrite');
+      const store = tx.objectStore(STORE_BOOKS);
+      const req = store.put(record);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+
+    const { blob: _blob, ...meta } = record;
+    return meta;
+  },
+
+  async getUploadedBookFile(id: string): Promise<File | null> {
+    try {
+      const db = await openLibraryDB();
+      const record = await new Promise<StoredBookRecord | undefined>((resolve, reject) => {
+        const tx = db.transaction(STORE_BOOKS, 'readonly');
+        const store = tx.objectStore(STORE_BOOKS);
+        const req = store.get(id);
+        req.onsuccess = () => resolve(req.result as StoredBookRecord | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (!record || !record.blob) return null;
+      return new File([record.blob], record.fileName, {
+        type: record.blob.type || 'application/pdf',
+      });
+    } catch (err) {
+      console.warn('Failed to retrieve book file:', err);
+      return null;
+    }
+  },
+
+  async deleteUploadedBook(id: string): Promise<void> {
+    const db = await openLibraryDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_BOOKS, 'readwrite');
+      const store = tx.objectStore(STORE_BOOKS);
+      const req = store.delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  },
+
+  async getAllUploadedDecks(): Promise<SlideDeck[]> {
+    try {
+      const db = await openLibraryDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_DECKS, 'readonly');
+        const store = tx.objectStore(STORE_DECKS);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          resolve((req.result as SlideDeck[]) || []);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    } catch (err) {
+      console.warn('IndexedDB unavailable for decks:', err);
+      return [];
+    }
+  },
+
+  async saveUploadedDeck(deck: SlideDeck): Promise<void> {
+    const db = await openLibraryDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_DECKS, 'readwrite');
+      const store = tx.objectStore(STORE_DECKS);
+      const req = store.put(deck);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  },
+
+  async deleteUploadedDeck(id: string): Promise<void> {
+    const db = await openLibraryDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_DECKS, 'readwrite');
+      const store = tx.objectStore(STORE_DECKS);
+      const req = store.delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  },
+
+  async saveOcrPage(bookKey: string, pdfPage: number, text: string, lang: string): Promise<void> {
+    try {
+      const db = await openLibraryDB();
+      const record: StoredOcrPage = {
+        key: `${bookKey}::${pdfPage}`,
+        bookKey,
+        pdfPage,
+        text,
+        lang,
+        updatedAt: Date.now(),
+      };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_OCR, 'readwrite');
+        const store = tx.objectStore(STORE_OCR);
+        const req = store.put(record);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    } catch (err) {
+      console.warn('Failed to save OCR page offline:', err);
+    }
+  },
+
+  async getOcrPages(bookKey: string, fromPage: number, toPage: number): Promise<Map<number, string>> {
+    const map = new Map<number, string>();
+    if (!bookKey) return map;
+    try {
+      const db = await openLibraryDB();
+      const rows = await new Promise<StoredOcrPage[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_OCR, 'readonly');
+        const idx = tx.objectStore(STORE_OCR).index('bookKey');
+        const req = idx.getAll(IDBKeyRange.only(bookKey));
+        req.onsuccess = () => resolve((req.result as StoredOcrPage[]) || []);
+        req.onerror = () => reject(req.error);
+      });
+      for (const r of rows) {
+        if (r.pdfPage >= fromPage && r.pdfPage <= toPage && r.text.trim()) {
+          map.set(r.pdfPage, r.text);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to read cached OCR pages:', err);
+    }
+    return map;
+  },
+
+  async getOcrPageCountForBook(bookKey: string): Promise<number> {
+    if (!bookKey) return 0;
+    try {
+      const db = await openLibraryDB();
+      return await new Promise<number>((resolve, reject) => {
+        const tx = db.transaction(STORE_OCR, 'readonly');
+        const idx = tx.objectStore(STORE_OCR).index('bookKey');
+        const req = idx.count(IDBKeyRange.only(bookKey));
+        req.onsuccess = () => resolve(req.result || 0);
+        req.onerror = () => reject(req.error);
+      });
+    } catch {
+      return 0;
+    }
+  },
+
+  async clearOcrPagesForBook(bookKey: string): Promise<void> {
+    if (!bookKey) return;
+    try {
+      const db = await openLibraryDB();
+      const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_OCR, 'readonly');
+        const idx = tx.objectStore(STORE_OCR).index('bookKey');
+        const req = idx.getAllKeys(IDBKeyRange.only(bookKey));
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      if (keys.length === 0) return;
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_OCR, 'readwrite');
+        const store = tx.objectStore(STORE_OCR);
+        keys.forEach((k) => store.delete(k));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn('Failed to clear OCR cache for book:', err);
+    }
+  },
+
+  async clearAll(): Promise<void> {
+    try {
+      const db = await openLibraryDB();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction([STORE_BOOKS, STORE_DECKS, STORE_OCR], 'readwrite');
+        tx.objectStore(STORE_BOOKS).clear();
+        tx.objectStore(STORE_DECKS).clear();
+        tx.objectStore(STORE_OCR).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn('Failed to clear IndexedDB library:', err);
+    }
+  },
+};

@@ -1,0 +1,41 @@
+@echo off
+setlocal
+echo ============================================
+echo   Building MATRAYAN BOARD Windows .exe
+echo ============================================
+echo.
+
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Node.js is not installed. Please install Node.js LTS from https://nodejs.org and re-run this script.
+  pause
+  exit /b 1
+)
+
+echo [1/4] Installing project dependencies...
+call npm install
+if errorlevel 1 goto :err
+
+echo [2/4] Building app bundle...
+call npm run build
+if errorlevel 1 goto :err
+
+echo [3/4] Installing Electron packager...
+call npm install --no-save electron electron-builder
+if errorlevel 1 goto :err
+
+echo [4/4] Packaging Windows .exe (Installer + Portable)...
+call npx electron-builder --win nsis portable --x64 --publish never
+if errorlevel 1 goto :err
+
+echo.
+echo Done! Your .exe files are inside the "release" folder.
+start "" "release"
+pause
+exit /b 0
+
+:err
+echo.
+echo Build failed. Please check the error above.
+pause
+exit /b 1
