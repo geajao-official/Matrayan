@@ -23,8 +23,11 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+      - name: Remove Linux lockfile and install Windows dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path "package-lock.json") { Remove-Item "package-lock.json" -Force }
+          npm install --include=optional --legacy-peer-deps
 
       - name: Build web assets
         run: npm run build

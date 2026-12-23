@@ -14,8 +14,9 @@ if errorlevel 1 (
 
 set CSC_IDENTITY_AUTO_DISCOVERY=false
 
-echo [1/4] Installing project dependencies...
-call npm install --legacy-peer-deps
+echo [1/4] Installing Windows project dependencies...
+if exist package-lock.json del /f /q package-lock.json
+call npm install --include=optional --legacy-peer-deps
 if errorlevel 1 goto :err
 
 echo [2/4] Building app bundle...
