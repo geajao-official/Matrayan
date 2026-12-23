@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NCTBGrade, UploadedBook } from '../types';
-import { BookOpen, ChevronRight, Settings, FileText, BrainCircuit } from 'lucide-react';
+import { BookOpen, ChevronRight, Settings, FileText, BrainCircuit, RefreshCw } from 'lucide-react';
 import { SlidingTabs } from './ui/SlidingTabs';
 import { ExpandingSearch } from './ui/ExpandingSearch';
 import { ShimmerRevealCard } from './ui/ShimmerRevealCard';
@@ -18,6 +18,7 @@ interface NCTBReaderProps {
   onToggleFavorite: (id: string) => void;
   hideToolbar?: boolean;
   onQuizBook?: (id: string) => void;
+  onRefreshBooks?: () => void | Promise<void>;
 }
 
 const GRADE_TABS: { id: 'all' | NCTBGrade; label: string }[] = [
@@ -36,9 +37,11 @@ export const NCTBReader: React.FC<NCTBReaderProps> = ({
   onToggleFavorite,
   hideToolbar = false,
   onQuizBook,
+  onRefreshBooks,
 }) => {
   const [selectedGrade, setSelectedGrade] = useState<'all' | NCTBGrade>(initialGrade || 'all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     if (initialGrade) {
@@ -83,6 +86,25 @@ export const NCTBReader: React.FC<NCTBReaderProps> = ({
             shortcutLabel="Ctrl K"
             expandedWidth={220}
           />
+
+          {onRefreshBooks && typeof window !== 'undefined' && window.desktopApp?.isDesktop && (
+            <button
+              type="button"
+              onClick={async () => {
+                setIsRefreshing(true);
+                try {
+                  await onRefreshBooks();
+                  soundEffects.playClick(660);
+                } finally {
+                  setIsRefreshing(false);
+                }
+              }}
+              className="w-8 h-8 flex items-center justify-center rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-700 transition cursor-pointer"
+              title="Refresh built-in books"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
 
           <button
             type="button"
@@ -152,7 +174,12 @@ export const NCTBReader: React.FC<NCTBReaderProps> = ({
                       >
                         <div className="space-y-2">
                           <div className="flex items-center justify-between text-[11px] text-neutral-500">
-                            <span>{ub.grade} · PDF</span>
+                            <span className="flex items-center gap-1.5">
+                              <span>{ub.grade} · PDF</span>
+                              {ub.isBundled && (
+                                <span className="text-teal-700 font-semibold">· Built-in</span>
+                              )}
+                            </span>
                             <div className="flex items-center gap-1">
                               <LiquidHeartButton
                                 filled={isFav}

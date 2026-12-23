@@ -17,6 +17,9 @@ import {
   Palette,
   Image as ImageIcon,
   Sparkles,
+  RefreshCw,
+  FolderOpen,
+  Download,
 } from 'lucide-react';
 import { BackgroundType, NCTBGrade, UITheme, UploadedBook } from '../types';
 import { offlineLibrary } from '../services/offlineLibrary';
@@ -41,6 +44,7 @@ interface SettingsViewProps {
   onBookUploaded: (book: UploadedBook) => void;
   onDeleteBook: (id: string) => void;
   onOpenUploadedBook: (id: string) => void;
+  onRefreshBooks?: () => void | Promise<void>;
   palmRejection: boolean;
   onTogglePalmRejection: () => void;
   defaultBackground: BackgroundType;
@@ -84,6 +88,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onBookUploaded,
   onDeleteBook,
   onOpenUploadedBook,
+  onRefreshBooks,
   palmRejection,
   onTogglePalmRejection,
   defaultBackground,
@@ -121,6 +126,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const [filterGrade, setFilterGrade] = useState<'all' | NCTBGrade>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [isRefreshingBooks, setIsRefreshingBooks] = useState(false);
+
+  const handleRefreshBundledBooks = async () => {
+    if (!onRefreshBooks) return;
+    setIsRefreshingBooks(true);
+    try {
+      await onRefreshBooks();
+      soundEffects.playClick(680);
+    } finally {
+      setIsRefreshingBooks(false);
+    }
+  };
+
+  const handleExportClass910Manifest = () => {
+    const class910Books = uploadedBooks
+      .filter((b) => b.grade === 'Class 9-10')
+      .map((b) => ({
+        file: b.fileName,
+        title: b.title,
+        grade: b.grade,
+        subject: b.subject,
+      }));
+    const blob = new Blob([JSON.stringify(class910Books, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'books.json';
+    link.click();
+    URL.revokeObjectURL(url);
+    soundEffects.playWinnerChime();
+    setStatusMessage({
+      type: 'success',
+      text: `Downloaded books.json (${class910Books.length} Class 9-10 ${
+        class910Books.length === 1 ? 'entry' : 'entries'
+      }). Place it with your PDFs inside books/class-9-10/.`,
+    });
+  };
 
   React.useEffect(() => {
     setRollInput(`${rollRange.start}-${rollRange.end}`);
@@ -573,6 +617,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
+          <div className="p-3.5 rounded-md bg-neutral-50 border border-neutral-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 max-w-xl">
+              <p className="text-xs font-semibold text-neutral-900">
+                Built-in Class 9–10 Books (Fixed Inside EXE)
+              </p>
+              <p className="text-[11px] text-neutral-600 leading-relaxed">
+                Put your PDF files inside{' '}
+                <span className="font-mono font-semibold text-neutral-900">
+                  {typeof window !== 'undefined' && window.desktopApp?.isDesktop
+                    ? 'resources/books/class-9-10'
+                    : 'books/class-9-10/'}
+                </span>{' '}
+                before running the Windows EXE build so they are installed automatically inside the app.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {uploadedBooks.some((b) => b.grade === 'Class 9-10') && (
+                <button
+                  type="button"
+                  onClick={handleExportClass910Manifest}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-xs font-medium text-neutral-800 transition cursor-pointer whitespace-nowrap"
+                  title="Export books.json manifest for books/class-9-10/"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>books.json</span>
+                </button>
+              )}
+              {typeof window !== 'undefined' && window.desktopApp?.isDesktop && (
+                <>
+                  {onRefreshBooks && (
+                    <button
+                      type="button"
+                      onClick={handleRefreshBundledBooks}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-xs font-medium text-neutral-800 transition cursor-pointer whitespace-nowrap"
+                      title="Refresh built-in books list"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingBooks ? 'animate-spin' : ''}`} />
+                      <span>Refresh</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEffects.playClick(640);
+                      window.desktopApp?.openBooksFolder?.();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-xs font-medium text-neutral-800 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>Open Books Folder</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
           {visibleBooks.length === 0 ? (
             <div className="py-10 text-center border border-neutral-200 rounded-md bg-neutral-50">
               <FileText className="w-6 h-6 text-neutral-400 mx-auto mb-2" />
@@ -597,6 +697,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <span>{book.subject}</span>
                         <span aria-hidden="true">·</span>
                         <span>{formatFileSize(book.fileSize)}</span>
+                        {book.isBundled && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-teal-700 font-semibold">Built-in</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -619,17 +725,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <ExternalLink className="w-3 h-3" />
                       <span>Open</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEffects.playDeleteConfirm();
-                        onDeleteBook(book.id);
-                      }}
-                      className="p-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-500 hover:text-neutral-900 transition cursor-pointer"
-                      title="Delete Book"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {!book.isBundled && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEffects.playDeleteConfirm();
+                          onDeleteBook(book.id);
+                        }}
+                        className="p-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-500 hover:text-neutral-900 transition cursor-pointer"
+                        title="Delete Book"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -840,7 +948,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h2 className="text-sm font-semibold text-neutral-900">Clear All Saves</h2>
               <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
                 {savedPagesCount} board {savedPagesCount === 1 ? 'page' : 'pages'} ·{' '}
-                {uploadedBooks.length} uploaded {uploadedBooks.length === 1 ? 'book' : 'books'} stored locally
+                {uploadedBooks.filter((b) => !b.isBundled).length} uploaded{' '}
+                {uploadedBooks.filter((b) => !b.isBundled).length === 1 ? 'book' : 'books'} stored locally
+                {uploadedBooks.some((b) => b.isBundled) &&
+                  ` (${uploadedBooks.filter((b) => b.isBundled).length} built-in kept safe)`}
               </p>
             </div>
             <HoldToDeleteButton

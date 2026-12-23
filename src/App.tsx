@@ -43,6 +43,7 @@ import { CurtainOverlay } from './components/CurtainOverlay';
 import { ScreenRuler } from './components/ScreenRuler';
 import { CompassOverlay } from './components/CompassOverlay';
 import { ProtractorOverlay } from './components/ProtractorOverlay';
+import { HiddenMediaPlayer } from './components/HiddenMediaPlayer';
 
 // One-time reset requested earlier: clears prior saved pages, books, and slide decks once.
 const DID_CLEAR_ON_BOOT = storageService.runOneTimeClearIfNeeded('clear_all_saves_2026_12_21');
@@ -168,6 +169,7 @@ export default function App() {
 
   // App View State (starts at Home Page first)
   const [viewMode, setViewMode] = useState<ViewMode>('home');
+  const secretReturnViewRef = useRef<ViewMode>('home');
   const [splitLeftType, setSplitLeftType] = useState<'nctb' | 'pdf' | 'pptx'>('nctb');
   const [splitControlsOpen, setSplitControlsOpen] = useState(false);
   const [selectedNCTBGrade, setSelectedNCTBGrade] = useState<NCTBGrade>('Class 9-10');
@@ -260,11 +262,17 @@ export default function App() {
     });
   }, []);
 
-  // Load uploaded books metadata from IndexedDB on startup
+  const handleRefreshBooks = useCallback(async () => {
+    const list = await offlineLibrary.getAllUploadedBooks();
+    setUploadedBooks(list);
+  }, []);
+
+  // Load bundled EXE books + uploaded books metadata from IndexedDB on startup
   useEffect(() => {
     if (DID_CLEAR_ON_BOOT) {
-      offlineLibrary.clearAll().then(() => {
-        setUploadedBooks([]);
+      offlineLibrary.clearAll().then(async () => {
+        const list = await offlineLibrary.getAllUploadedBooks();
+        setUploadedBooks(list);
       });
       return;
     }
@@ -358,12 +366,13 @@ export default function App() {
   const handleClearAllSaves = useCallback(async () => {
     storageService.clearAll();
     await offlineLibrary.clearAll();
+    const remainingBooks = await offlineLibrary.getAllUploadedBooks();
     const freshPage = createDefaultPage(1);
     setPages([freshPage]);
     setCurrentPageIndex(0);
     setHistory([]);
     setRedoStack([]);
-    setUploadedBooks([]);
+    setUploadedBooks(remainingBooks);
     setFavoriteIds([]);
     setRollRange(DEFAULT_ROLL_RANGE);
     setActivePdfFile(null);
@@ -614,6 +623,22 @@ export default function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setViewMode((prev) => {
+          if (prev === 'secret-player') {
+            return secretReturnViewRef.current || 'home';
+          }
+          secretReturnViewRef.current = prev;
+          return 'secret-player';
+        });
+        return;
+      }
+
+      if (viewMode === 'secret-player') {
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         soundEffects.playUndoRedo(false);
@@ -632,7 +657,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleUndo, handleRedo, handleExportPNG]);
+  }, [handleUndo, handleRedo, handleExportPNG, viewMode]);
 
   const activeDocName =
     viewMode === 'home'
@@ -784,6 +809,13 @@ export default function App() {
         onOpenPagesGrid={() => setIsPagesGridOpen(true)}
         onTogglePagesSidebar={() => setIsPagesSidebarOpen((open) => !open)}
         isPagesSidebarOpen={isPagesSidebarOpen}
+        onSecretUnlock={() => {
+          setViewMode((prev) => {
+            if (prev === 'secret-player') return prev;
+            secretReturnViewRef.current = prev;
+            return 'secret-player';
+          });
+        }}
       />
 
       {/* 2. Main App Body */}
@@ -826,6 +858,7 @@ export default function App() {
             favoriteIds={favoriteIds}
             onToggleFavorite={handleToggleFavorite}
             onOpenUploadedBook={(id) => handleOpenUploadedBook(id, false)}
+            onRefreshBooks={handleRefreshBooks}
             onQuizBook={(id) => {
               setQuizHandoff({ bookId: id, page: 1 });
               setViewMode('quiz');
@@ -887,6 +920,7 @@ export default function App() {
             onBookUploaded={(book) => setUploadedBooks((prev) => [book, ...prev])}
             onDeleteBook={handleDeleteUploadedBook}
             onOpenUploadedBook={(id) => handleOpenUploadedBook(id, false)}
+            onRefreshBooks={handleRefreshBooks}
             palmRejection={palmRejection}
             onTogglePalmRejection={() => setPalmRejection((p) => !p)}
             defaultBackground={currentPage.background}
@@ -1054,6 +1088,11 @@ export default function App() {
               )
             );
           }}
+        />
+      )}
+      {viewMode === 'secret-player' && (
+        <HiddenMediaPlayer
+          onExit={() => setViewMode(secretReturnViewRef.current || 'home')}
         />
       )}
     </div>

@@ -35,9 +35,10 @@ interface WindowsTitleBarProps {
   onOpenPagesGrid: () => void;
   onTogglePagesSidebar: () => void;
   isPagesSidebarOpen: boolean;
+  onSecretUnlock?: () => void;
 }
 
-const NAV_ITEMS: { id: Exclude<ViewMode, 'settings'>; label: string }[] = [
+const NAV_ITEMS: { id: Exclude<ViewMode, 'settings' | 'secret-player'>; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'whiteboard', label: 'Board' },
   { id: 'nctb', label: 'Books' },
@@ -62,6 +63,7 @@ export const WindowsTitleBar: React.FC<WindowsTitleBarProps> = ({
   onOpenPagesGrid,
   onTogglePagesSidebar,
   isPagesSidebarOpen,
+  onSecretUnlock,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isOnline, setIsOnline] = useState(true);
@@ -69,6 +71,7 @@ export const WindowsTitleBar: React.FC<WindowsTitleBarProps> = ({
   const [isInstalled, setIsInstalled] = useState(false);
   const [showPagesMenu, setShowPagesMenu] = useState(false);
   const pagesBtnRef = React.useRef<HTMLButtonElement>(null);
+  const secretTapRef = React.useRef<{ count: number; lastTime: number }>({ count: 0, lastTime: 0 });
 
   useEffect(() => {
     setIsOnline(navigator.onLine);
@@ -135,18 +138,35 @@ export const WindowsTitleBar: React.FC<WindowsTitleBarProps> = ({
     }
   };
 
-  const activeNavValue: Exclude<ViewMode, 'settings'> =
-    viewMode === 'settings' ? 'home' : viewMode;
+  const activeNavValue: Exclude<ViewMode, 'settings' | 'secret-player'> =
+    viewMode === 'settings' || viewMode === 'secret-player' ? 'home' : viewMode;
+
+  const handleLogoClick = () => {
+    const now = Date.now();
+    const state = secretTapRef.current;
+    if (now - state.lastTime < 650) {
+      state.count += 1;
+    } else {
+      state.count = 1;
+    }
+    state.lastTime = now;
+
+    if (state.count >= 5) {
+      state.count = 0;
+      onSecretUnlock?.();
+      return;
+    }
+
+    soundEffects.playClick(640);
+    onViewModeChange('home');
+  };
 
   return (
     <header className="h-12 bg-white border-b border-neutral-200 text-neutral-800 flex items-center justify-between gap-4 px-3.5 select-none z-40 shrink-0">
       {/* Brand Zone */}
       <button
         type="button"
-        onClick={() => {
-          soundEffects.playClick(640);
-          onViewModeChange('home');
-        }}
+        onClick={handleLogoClick}
         className="flex items-center gap-2 text-sm font-extrabold tracking-tight text-neutral-900 hover:opacity-80 transition whitespace-nowrap shrink-0 cursor-pointer"
         title="MATRAYAN BOARD Home"
       >

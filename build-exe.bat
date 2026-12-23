@@ -14,20 +14,27 @@ if errorlevel 1 (
 
 set CSC_IDENTITY_AUTO_DISCOVERY=false
 
-echo [1/4] Installing Windows project dependencies...
+echo [1/5] Installing Windows project dependencies...
 if exist package-lock.json del /f /q package-lock.json
 call npm install --include=optional --legacy-peer-deps
 if errorlevel 1 goto :err
 
-echo [2/4] Building app bundle...
+echo [2/5] Building app bundle...
 call npm run build
 if errorlevel 1 goto :err
 
-echo [3/4] Installing Electron packager...
+echo [3/5] Installing Electron packager...
 call npm install --no-save --legacy-peer-deps electron@33.4.5 electron-builder@25.1.8
 if errorlevel 1 goto :err
 
-echo [4/4] Packaging Windows .exe (Installer + Portable)...
+echo [4/5] Preparing rcedit for Windows icon embedding...
+set "RCEDIT_PATH=%TEMP%\rcedit-x64.exe"
+if not exist "%RCEDIT_PATH%" (
+  powershell -NoProfile -Command "Invoke-WebRequest -Uri 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile '%RCEDIT_PATH%'"
+  if errorlevel 1 goto :err
+)
+
+echo [5/5] Packaging Windows .exe (Installer + Portable)...
 call npx electron-builder --win nsis portable --x64 --publish never
 if errorlevel 1 goto :err
 

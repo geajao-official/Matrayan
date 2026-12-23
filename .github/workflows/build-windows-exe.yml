@@ -35,12 +35,28 @@ jobs:
       - name: Install Electron packager
         run: npm install --no-save --legacy-peer-deps electron@33.4.5 electron-builder@25.1.8
 
+      - name: Download rcedit for Windows icon embedding
+        shell: pwsh
+        run: |
+          $rceditPath = Join-Path $env:RUNNER_TEMP "rcedit-x64.exe"
+          Invoke-WebRequest -Uri "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile $rceditPath
+          "RCEDIT_PATH=$rceditPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Downloaded rcedit-x64.exe to $rceditPath"
+
       - name: Verify required files
         shell: pwsh
         run: |
           if (!(Test-Path "dist/index.html")) { Write-Host "::error::Missing dist/index.html"; exit 1 }
           if (!(Test-Path "electron/main.cjs")) { Write-Host "::error::Missing electron/main.cjs"; exit 1 }
+          if (!(Test-Path "electron/icon.ico")) { Write-Host "::error::Missing electron/icon.ico"; exit 1 }
           if (!(Test-Path "electron/icon.png")) { Write-Host "::error::Missing electron/icon.png"; exit 1 }
+          if (!(Test-Path "electron/afterPack.cjs")) { Write-Host "::error::Missing electron/afterPack.cjs"; exit 1 }
+          $pdfs = Get-ChildItem -Path "books" -Filter "*.pdf" -Recurse -ErrorAction SilentlyContinue
+          Write-Host "Bundled PDFs found in books/: $($pdfs.Count)"
+          $pdfs | ForEach-Object { Write-Host " - $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
+          $songs = Get-ChildItem -Path "songs" -Include "*.mp3","*.wav","*.m4a","*.ogg","*.flac","*.aac","*.webm" -Recurse -ErrorAction SilentlyContinue
+          Write-Host "Bundled songs found in songs/: $($songs.Count)"
+          $songs | ForEach-Object { Write-Host " - $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
           Write-Host "All build inputs verified."
 
       - name: Build Windows EXE (Installer + Portable)

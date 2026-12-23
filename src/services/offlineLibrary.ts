@@ -65,10 +65,26 @@ function openLibraryDB(): Promise<IDBDatabase> {
 }
 
 export const offlineLibrary = {
+  async getBundledBooks(): Promise<UploadedBook[]> {
+    if (typeof window === 'undefined' || !window.desktopApp?.isDesktop) {
+      return [];
+    }
+    try {
+      const res = await fetch('/__bundled-books__/list', { cache: 'no-store' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!Array.isArray(data)) return [];
+      return data as UploadedBook[];
+    } catch {
+      return [];
+    }
+  },
+
   async getAllUploadedBooks(): Promise<UploadedBook[]> {
+    const bundled = await this.getBundledBooks();
     try {
       const db = await openLibraryDB();
-      return await new Promise((resolve, reject) => {
+      const uploaded = await new Promise<UploadedBook[]>((resolve, reject) => {
         const tx = db.transaction(STORE_BOOKS, 'readonly');
         const store = tx.objectStore(STORE_BOOKS);
         const req = store.getAll();
@@ -82,9 +98,10 @@ export const offlineLibrary = {
         };
         req.onerror = () => reject(req.error);
       });
+      return [...bundled, ...uploaded];
     } catch (err) {
       console.warn('IndexedDB unavailable for books:', err);
-      return [];
+      return bundled;
     }
   },
 
@@ -121,6 +138,22 @@ export const offlineLibrary = {
   },
 
   async getUploadedBookFile(id: string): Promise<File | null> {
+    // Serve built-in EXE books directly from the packaged resources/books/ folder
+    if (id.startsWith('bundled::')) {
+      try {
+        const relPath = id.slice('bundled::'.length);
+        const fileName = relPath.split('/').pop() || 'book.pdf';
+        const url = `/__bundled-books__/file/${encodeURIComponent(relPath)}`;
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        return new File([blob], fileName, { type: 'application/pdf' });
+      } catch (err) {
+        console.warn('Failed to load bundled book:', err);
+        return null;
+      }
+    }
+
     try {
       const db = await openLibraryDB();
       const record = await new Promise<StoredBookRecord | undefined>((resolve, reject) => {
@@ -141,6 +174,8 @@ export const offlineLibrary = {
   },
 
   async deleteUploadedBook(id: string): Promise<void> {
+    // Built-in EXE books cannot be deleted from inside the UI
+    if (id.startsWith('bundled::')) return;
     const db = await openLibraryDB();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_BOOKS, 'readwrite');

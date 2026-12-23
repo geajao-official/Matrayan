@@ -1,4 +1,4 @@
-export type ViewMode = 'home' | 'whiteboard' | 'nctb' | 'pdf' | 'pptx' | 'lab' | 'quiz' | 'split' | 'settings';
+export type ViewMode = 'home' | 'whiteboard' | 'nctb' | 'pdf' | 'pptx' | 'lab' | 'quiz' | 'split' | 'settings' | 'secret-player';
 
 export type ToolType =
   | 'pen'
@@ -155,6 +155,8 @@ export interface UploadedBook {
   fileName: string;
   fileSize: number;
   uploadedAt: number;
+  isBundled?: boolean;
+  bundledUrl?: string;
 }
 
 export interface SlideDeck {
