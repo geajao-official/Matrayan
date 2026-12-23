@@ -1,7 +1,7 @@
 @echo off
 setlocal
 echo ============================================
-echo   Building MATRAYAN BOARD Windows .exe
+echo   Building MATRAYAN BOARD Windows Installer
 echo ============================================
 echo.
 
@@ -34,13 +34,25 @@ if not exist "%RCEDIT_PATH%" (
   if errorlevel 1 goto :err
 )
 
-echo [5/5] Packaging Windows .exe (Installer + Portable)...
-call npx electron-builder --win nsis portable --x64 --publish never
+echo [5/5] Packaging Windows app and installer (supports 3 GB+ books)...
+call npx electron-builder --win dir --x64 --publish never
 if errorlevel 1 goto :err
 
-echo.
-echo Done! Your .exe files are inside the "release" folder.
-start "" "release"
+set "ISCC=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if exist "%ISCC%" (
+  if not exist "release\installer" mkdir "release\installer"
+  "%ISCC%" "electron\installer.iss"
+  if errorlevel 1 goto :err
+  echo.
+  echo Done! Your installer is inside "release\installer".
+  echo Keep the Setup .exe and all .bin files in the same folder when installing.
+  start "" "release\installer"
+) else (
+  echo.
+  echo App built inside "release\win-unpacked".
+  echo Install Inno Setup 6 (https://jrsoftware.org/isdl.php) and re-run to generate Setup.exe.
+  start "" "release\win-unpacked"
+)
 pause
 exit /b 0
 

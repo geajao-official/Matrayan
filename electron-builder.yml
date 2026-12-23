@@ -13,6 +13,7 @@ files:
   - package.json
   - "!node_modules/**/*"
   - "!electron/rcedit-x64.exe"
+  - "!electron/installer.iss"
 extraResources:
   - from: books
     to: books
@@ -26,22 +27,6 @@ win:
   icon: electron/icon.ico
   signAndEditExecutable: false
   target:
-    - target: nsis
+    - target: dir
       arch:
         - x64
-    - target: portable
-      arch:
-        - x64
-nsis:
-  oneClick: false
-  perMachine: false
-  allowToChangeInstallationDirectory: true
-  createDesktopShortcut: true
-  createStartMenuShortcut: true
-  shortcutName: MATRAYAN BOARD
-  installerIcon: electron/icon.ico
-  uninstallerIcon: electron/icon.ico
-  installerHeaderIcon: electron/icon.ico
-  artifactName: MATRAYAN-BOARD-Setup-${version}.exe
-portable:
-  artifactName: MATRAYAN-BOARD-Portable-${version}.exe

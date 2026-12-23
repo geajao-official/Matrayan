@@ -44,6 +44,7 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path "books/class-9-10" | Out-Null
           New-Item -ItemType Directory -Force -Path "songs" | Out-Null
+          $downloaded = New-Object System.Collections.Generic.List[string]
 
           $releases = @()
           try {
@@ -67,6 +68,7 @@ jobs:
                 $dest = Join-Path "books/class-9-10" $name
                 Write-Host " - Downloading $name ($([math]::Round($asset.size / 1MB, 2)) MB)..."
                 Invoke-WebRequest -Uri $asset.url -Headers $dlHeaders -OutFile $dest
+                $downloaded.Add((Resolve-Path $dest).Path)
               }
             }
           } else {
@@ -89,11 +91,15 @@ jobs:
                 $dest = Join-Path "songs" $name
                 Write-Host " - Downloading $name ($([math]::Round($asset.size / 1MB, 2)) MB)..."
                 Invoke-WebRequest -Uri $asset.url -Headers $dlHeaders -OutFile $dest
+                $downloaded.Add((Resolve-Path $dest).Path)
               }
             }
           } else {
             Write-Host "No 'songs-pack' release found. Using only audio files committed in songs/."
           }
+
+          $listPath = Join-Path $env:RUNNER_TEMP "downloaded-assets.txt"
+          $downloaded | Set-Content -Path $listPath -Encoding utf8
 
       - name: Remove Linux lockfile and install Windows dependencies
         shell: pwsh
@@ -123,31 +129,74 @@ jobs:
           if (!(Test-Path "electron/icon.ico")) { Write-Host "::error::Missing electron/icon.ico"; exit 1 }
           if (!(Test-Path "electron/icon.png")) { Write-Host "::error::Missing electron/icon.png"; exit 1 }
           if (!(Test-Path "electron/afterPack.cjs")) { Write-Host "::error::Missing electron/afterPack.cjs"; exit 1 }
+          if (!(Test-Path "electron/installer.iss")) { Write-Host "::error::Missing electron/installer.iss"; exit 1 }
           $pdfs = Get-ChildItem -Path "books" -Filter "*.pdf" -Recurse -ErrorAction SilentlyContinue
-          Write-Host "Bundled PDFs found in books/: $($pdfs.Count)"
-          $pdfs | ForEach-Object { Write-Host " - $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
+          $pdfTotal = ($pdfs | Measure-Object -Property Length -Sum).Sum
+          Write-Host "Bundled PDFs found in books/: $($pdfs.Count) (Total: $([math]::Round($pdfTotal / 1MB, 2)) MB)"
+          $pdfs | ForEach-Object { Write-Host " - $($_.Name) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
           $songs = Get-ChildItem -Path "songs" -Include "*.mp3","*.wav","*.m4a","*.ogg","*.flac","*.aac","*.webm","*.opus" -Recurse -ErrorAction SilentlyContinue
           Write-Host "Bundled songs found in songs/: $($songs.Count)"
-          $songs | ForEach-Object { Write-Host " - $($_.FullName) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
-          Write-Host "All build inputs verified."
+          $songs | ForEach-Object { Write-Host " - $($_.Name) ($([math]::Round($_.Length / 1MB, 2)) MB)" }
+          $freeGB = [math]::Round((Get-PSDrive D).Free / 1GB, 2)
+          Write-Host "Free disk space on D:: $freeGB GB"
 
-      - name: Build Windows EXE (Installer + Portable)
+      - name: Package Windows app directory (with icon & bundled books/songs)
         shell: pwsh
         run: |
-          npx electron-builder --win nsis portable --x64 --publish never
+          npx electron-builder --win dir --x64 --publish never
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error::electron-builder failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE
           }
+          # Free disk space by removing temporary downloaded copies (now safely inside release/win-unpacked/resources/)
+          $listPath = Join-Path $env:RUNNER_TEMP "downloaded-assets.txt"
+          if (Test-Path $listPath) {
+            Get-Content $listPath | ForEach-Object {
+              if ($_ -and (Test-Path -LiteralPath $_)) { Remove-Item -LiteralPath $_ -Force }
+            }
+          }
+          $freeGB = [math]::Round((Get-PSDrive D).Free / 1GB, 2)
+          Write-Host "Free disk space after staging cleanup: $freeGB GB"
 
-      - name: List generated EXE files
+      - name: Build Windows Installer (Inno Setup — supports 3 GB+ apps with DiskSpanning)
         shell: pwsh
         run: |
-          Get-ChildItem -Path "release" -Filter "*.exe" | Select-Object Name, Length
+          $iscc = $null
+          $cmd = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+          if ($cmd) {
+            $iscc = $cmd.Source
+          } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } elseif (Test-Path "C:\Program Files\Inno Setup 6\ISCC.exe") {
+            $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe"
+          } else {
+            Write-Host "Installing Inno Setup 6..."
+            choco install innosetup -y --no-progress
+            if (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+              $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            }
+          }
+          if (-not $iscc) {
+            Write-Host "::error::ISCC.exe (Inno Setup 6) could not be found."
+            exit 1
+          }
+          New-Item -ItemType Directory -Force -Path "release\installer" | Out-Null
+          Write-Host "Building installer with $iscc ..."
+          & $iscc "electron\installer.iss"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Inno Setup failed with exit code $LASTEXITCODE"
+            exit $LASTEXITCODE
+          }
+          # Remove unpacked copy to maximize disk space before artifact upload
+          if (Test-Path "release\win-unpacked") {
+            Remove-Item "release\win-unpacked" -Recurse -Force
+          }
+          Get-ChildItem -Path "release\installer" | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length / 1MB, 2)}}
 
-      - name: Upload Windows EXE artifacts
+      - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MATRAYAN-BOARD-Windows-EXE
-          path: release/*.exe
+          name: MATRAYAN-BOARD-Windows-Installer
+          path: release/installer/*
+          compression-level: 0
           if-no-files-found: error
