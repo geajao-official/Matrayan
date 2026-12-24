@@ -77,6 +77,13 @@ function detectPDFAutoLine(pts: PDFPt[]): { p1: PDFPt; p2: PDFPt } | null {
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+export interface StreamedBookSource {
+  id: string;
+  url: string;
+  fileName: string;
+  fileSize: number;
+}
+
 interface PDFReaderProps {
   onSendToWhiteboard: (title: string, text: string) => void;
   onOpenSplitScreen: () => void;
@@ -84,8 +91,9 @@ interface PDFReaderProps {
   uploadedBooks: UploadedBook[];
   onOpenUploadedBook: (id: string) => void;
   initialFile?: File | null;
+  initialBookUrl?: StreamedBookSource | null;
   hideToolbar?: boolean;
-  onQuizFromPdf?: (file: File | null, page: number) => void;
+  onQuizFromPdf?: (file: File | null, page: number, bookId?: string | null) => void;
 }
 
 interface ScrollablePDFPageProps {
@@ -245,7 +253,7 @@ const ScrollablePDFPage: React.FC<ScrollablePDFPageProps> = ({
         }
       } catch (err: any) {
         if (err?.name !== 'RenderingCancelledException') {
-          // ignore transient cancel errors
+          console.error(`[PDFReader] Failed to render page ${pageNumber}:`, err);
         }
       } finally {
         if (!cancelled) setIsRendering(false);
@@ -428,12 +436,14 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
   uploadedBooks,
   onOpenUploadedBook,
   initialFile,
+  initialBookUrl,
   hideToolbar = false,
   onQuizFromPdf,
 }) => {
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [activeFileName, setActiveFileName] = useState<string | null>(null);
   const [activeBookKey, setActiveBookKey] = useState<string>('');
+  const [activeBookId, setActiveBookId] = useState<string | null>(null);
   const [activeDocId, setActiveDocId] = useState<string>('');
   const [totalPages, setTotalPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
@@ -479,10 +489,120 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     return () => ro.disconnect();
   }, [pdfDoc]);
 
+  const [pendingUrl, setPendingUrl] = useState<StreamedBookSource | null>(null);
+
+  const loadPDFUrl = useCallback(async (source: StreamedBookSource, password?: string) => {
+    setIsLoading(true);
+    setErrorMessage(null);
+    setNeedsPassword(false);
+    setPendingFile(null);
+    setActiveFileName(source.fileName);
+
+    try {
+      const prevTask = loadingTaskRef.current;
+      if (prevTask) {
+        prevTask.destroy().catch(() => {});
+      }
+
+      const absoluteUrl = new URL(source.url, window.location.origin).href;
+      const loadingTask = pdfjsLib.getDocument({
+        url: absoluteUrl,
+        password: password || undefined,
+        rangeChunkSize: 65536,
+        disableAutoFetch: true,
+        disableStream: false,
+      });
+      loadingTaskRef.current = loadingTask;
+
+      const doc = await loadingTask.promise;
+
+      setPdfDoc((prev) => {
+        prev?.cleanup().catch(() => {});
+        return doc;
+      });
+
+      const bookKey = `${source.fileName}_${source.fileSize}`;
+      const savedOffset = storageService.getBookPageOffset(bookKey);
+
+      setActiveFileName(source.fileName);
+      setActiveBookKey(bookKey);
+      setActiveBookId(source.id);
+      setBookPageOffset(savedOffset);
+      setActiveDocId(`${bookKey}_${Date.now()}`);
+      setTotalPages(doc.numPages);
+      setCurrentPage(1);
+      setPageInput(String(1 + savedOffset));
+      setPendingUrl(null);
+      setPasswordInput('');
+      setShowCalibrate(false);
+      soundEffects.playWinnerChime();
+    } catch (err: any) {
+      const name = err?.name || '';
+      if (name === 'PasswordException') {
+        soundEffects.playError();
+        setPendingUrl(source);
+        setNeedsPassword(true);
+        setErrorMessage(
+          err?.code === 2
+            ? 'Incorrect password. Please try again.'
+            : 'This PDF is password-protected.'
+        );
+      } else {
+        // Fallback: try direct full fetch if HTTP Range streaming hit an edge case
+        try {
+          console.warn('[PDFReader] Range stream failed, retrying direct fetch:', source.url, err);
+          const absoluteUrl = new URL(source.url, window.location.origin).href;
+          const res = await fetch(absoluteUrl);
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} while reading ${source.fileName}`);
+          }
+          const buf = await res.arrayBuffer();
+          const prevTask = loadingTaskRef.current;
+          if (prevTask) prevTask.destroy().catch(() => {});
+          const fallbackTask = pdfjsLib.getDocument({
+            data: new Uint8Array(buf),
+            password: password || undefined,
+          });
+          loadingTaskRef.current = fallbackTask;
+          const doc = await fallbackTask.promise;
+          setPdfDoc((prev) => {
+            prev?.cleanup().catch(() => {});
+            return doc;
+          });
+          const bookKey = `${source.fileName}_${source.fileSize}`;
+          const savedOffset = storageService.getBookPageOffset(bookKey);
+          setActiveFileName(source.fileName);
+          setActiveBookKey(bookKey);
+          setActiveBookId(source.id);
+          setBookPageOffset(savedOffset);
+          setActiveDocId(`${bookKey}_${Date.now()}`);
+          setTotalPages(doc.numPages);
+          setCurrentPage(1);
+          setPageInput(String(1 + savedOffset));
+          setPendingUrl(null);
+          setPasswordInput('');
+          setShowCalibrate(false);
+          soundEffects.playWinnerChime();
+        } catch (fallbackErr: any) {
+          soundEffects.playError();
+          console.error('[PDFReader] Failed to open built-in book:', source, fallbackErr);
+          setErrorMessage(
+            `Could not open "${source.fileName}": ${
+              fallbackErr?.message || err?.message || 'Unknown PDF error.'
+            }`
+          );
+        }
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   const loadPDFFile = useCallback(async (file: File, password?: string) => {
     setIsLoading(true);
     setErrorMessage(null);
     setNeedsPassword(false);
+    setPendingUrl(null);
 
     try {
       const buffer = await file.arrayBuffer();
@@ -509,6 +629,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
 
       setActiveFileName(file.name);
       setActiveBookKey(bookKey);
+      setActiveBookId(null);
       setBookPageOffset(savedOffset);
       setActiveDocId(`${bookKey}_${Date.now()}`);
       setTotalPages(doc.numPages);
@@ -530,6 +651,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
             : 'This PDF is password-protected.'
         );
       } else {
+        console.error('[PDFReader] Failed to open PDF file:', file.name, err);
         setErrorMessage(
           err?.message || 'Unable to open this PDF file. Please make sure it is a valid PDF.'
         );
@@ -540,8 +662,12 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
   }, []);
 
   useEffect(() => {
-    if (initialFile) loadPDFFile(initialFile);
-  }, [initialFile, loadPDFFile]);
+    if (initialBookUrl) {
+      loadPDFUrl(initialBookUrl);
+    } else if (initialFile) {
+      loadPDFFile(initialFile);
+    }
+  }, [initialBookUrl, initialFile, loadPDFUrl, loadPDFFile]);
 
   useEffect(() => {
     return () => {
@@ -561,6 +687,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     setPdfDoc(null);
     setActiveFileName(null);
     setActiveBookKey('');
+    setActiveBookId(null);
     setActiveDocId('');
     setTotalPages(0);
     setCurrentPage(1);
@@ -569,6 +696,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     setErrorMessage(null);
     setNeedsPassword(false);
     setPendingFile(null);
+    setPendingUrl(null);
   };
 
   const applyBookPageCalibration = (printedPage: number) => {
@@ -1002,7 +1130,11 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
                 type="button"
                 onClick={() => {
                   soundEffects.playClick(660);
-                  onQuizFromPdf(pendingFile || initialFile || null, currentPage);
+                  onQuizFromPdf(
+                    pendingFile || initialFile || null,
+                    currentPage,
+                    activeBookId || initialBookUrl?.id || null
+                  );
                 }}
                 className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-white hover:bg-neutral-100 border border-neutral-200 text-neutral-800 text-xs font-medium transition whitespace-nowrap cursor-pointer"
                 title="Generate offline AI quiz starting from this page"
@@ -1073,11 +1205,12 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
               <div className="h-3 w-3/4 rounded bg-neutral-100" />
             </div>
           </div>
-        ) : needsPassword && pendingFile ? (
+        ) : needsPassword && (pendingFile || pendingUrl) ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              loadPDFFile(pendingFile, passwordInput);
+              if (pendingUrl) loadPDFUrl(pendingUrl, passwordInput);
+              else if (pendingFile) loadPDFFile(pendingFile, passwordInput);
             }}
             className="m-auto bg-white border border-neutral-200 rounded-lg p-6 w-full max-w-sm space-y-4 shadow-sm"
           >
@@ -1086,7 +1219,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
               <div>
                 <h3 className="text-sm font-semibold text-neutral-900">Password Required</h3>
                 <p className="text-xs text-neutral-500 mt-0.5 truncate max-w-[240px]">
-                  {pendingFile.name}
+                  {pendingUrl?.fileName || pendingFile?.name}
                 </p>
               </div>
             </div>
@@ -1111,6 +1244,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
                 onClick={() => {
                   setNeedsPassword(false);
                   setPendingFile(null);
+                  setPendingUrl(null);
                   setErrorMessage(null);
                 }}
                 className="px-3 py-1.5 rounded-md border border-neutral-200 bg-white hover:bg-neutral-100 text-xs text-neutral-700 cursor-pointer"

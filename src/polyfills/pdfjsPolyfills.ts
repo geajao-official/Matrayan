@@ -212,6 +212,26 @@
     });
   }
 
+  // Promise.try
+  if (typeof promiseCtor.try !== 'function') {
+    Object.defineProperty(Promise, 'try', {
+      configurable: true,
+      writable: true,
+      value: function promiseTry<T, A extends unknown[]>(
+        callback: (...args: A) => T | PromiseLike<T>,
+        ...args: A
+      ): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+          try {
+            resolve(callback(...args));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      },
+    });
+  }
+
   // Array.prototype.findLast
   const arrProto = Array.prototype as unknown as Record<string, unknown>;
   if (typeof arrProto.findLast !== 'function') {

@@ -18,6 +18,7 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/__bundled-books__\//, /^\/__bundled-songs__\//],
         },
       }),
     ],

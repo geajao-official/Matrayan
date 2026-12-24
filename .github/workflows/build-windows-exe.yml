@@ -187,11 +187,23 @@ jobs:
             Write-Host "::error::Inno Setup failed with exit code $LASTEXITCODE"
             exit $LASTEXITCODE
           }
-          # Remove unpacked copy to maximize disk space before artifact upload
+          if (Test-Path "release\installer") {
+            Get-ChildItem -Path "release\installer" | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length / 1MB, 2)}}
+          }
+
+      - name: Upload tiny app update (app.asar — keep your installed 3 GB books!)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MATRAYAN-BOARD-App-Update-Tiny
+          path: release/win-unpacked/resources/app.asar
+          if-no-files-found: warn
+
+      - name: Free disk space before uploading full installer
+        shell: pwsh
+        run: |
           if (Test-Path "release\win-unpacked") {
             Remove-Item "release\win-unpacked" -Recurse -Force
           }
-          Get-ChildItem -Path "release\installer" | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length / 1MB, 2)}}
 
       - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4

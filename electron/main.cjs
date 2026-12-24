@@ -126,8 +126,21 @@ function readManifestOverrides(dirPath) {
   }
 }
 
+const bundledBooksMap = new Map();
+const bundledSongsMap = new Map();
+
+function isInsideDir(candidate, rootDir) {
+  const normCand = path.resolve(candidate);
+  const normRoot = path.resolve(rootDir) + path.sep;
+  if (process.platform === 'win32') {
+    return normCand.toLowerCase().startsWith(normRoot.toLowerCase());
+  }
+  return normCand.startsWith(normRoot);
+}
+
 function scanBundledBooks() {
   const results = [];
+  bundledBooksMap.clear();
   if (!fs.existsSync(BOOKS_DIR)) return results;
 
   const walk = (dirPath) => {
@@ -155,6 +168,9 @@ function scanBundledBooks() {
       }
 
       const relPath = path.relative(BOOKS_DIR, fullPath).split(path.sep).join('/');
+      bundledBooksMap.set(relPath, fullPath);
+      bundledBooksMap.set(relPath.normalize('NFC'), fullPath);
+      bundledBooksMap.set(relPath.normalize('NFD'), fullPath);
       const ov = overrides[entry.name.toLowerCase()] || {};
       const rawTitle = entry.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim();
       const defaultTitle = rawTitle.includes(' ') ? rawTitle : rawTitle.replace(/\./g, ' ').trim();
@@ -231,6 +247,7 @@ function findMatchingCover(dirPath, entryName, overrideCover) {
 
 function scanBundledSongs() {
   const results = [];
+  bundledSongsMap.clear();
   if (!fs.existsSync(SONGS_DIR)) return results;
 
   const walk = (dirPath) => {
@@ -260,6 +277,9 @@ function scanBundledSongs() {
       }
 
       const relPath = path.relative(SONGS_DIR, fullPath).split(path.sep).join('/');
+      bundledSongsMap.set(relPath, fullPath);
+      bundledSongsMap.set(relPath.normalize('NFC'), fullPath);
+      bundledSongsMap.set(relPath.normalize('NFD'), fullPath);
       const ov = overrides[entry.name.toLowerCase()] || {};
       const parsed = parseSongName(entry.name);
       const coverPath = findMatchingCover(dirPath, entry.name, ov.cover);
@@ -289,36 +309,113 @@ function scanBundledSongs() {
 }
 
 function serveFileWithRange(req, res, filePath, contentType) {
-  const stat = fs.statSync(filePath);
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch (err) {
+    console.warn('[static-server] stat failed:', filePath, err?.message);
+    if (!res.headersSent) {
+      res.writeHead(404);
+      res.end('File not found');
+    }
+    return;
+  }
+
   const fileSize = stat.size;
   const range = req.headers.range;
 
   res.setHeader('Content-Type', contentType);
   res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader(
+    'Access-Control-Expose-Headers',
+    'Accept-Ranges, Content-Encoding, Content-Length, Content-Range'
+  );
   res.setHeader('Cache-Control', 'no-cache');
 
+  if (req.method === 'HEAD') {
+    res.writeHead(200, { 'Content-Length': fileSize });
+    res.end();
+    return;
+  }
+
+  const pipeStream = (stream) => {
+    const cleanup = () => {
+      if (!stream.destroyed) stream.destroy();
+    };
+    res.on('close', () => {
+      if (!res.writableEnded) cleanup();
+    });
+    stream.on('error', (err) => {
+      console.warn('[static-server] stream error:', filePath, err?.message);
+      cleanup();
+      if (!res.headersSent) {
+        res.writeHead(500);
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    });
+    stream.pipe(res);
+  };
+
   if (range) {
-    const match = /bytes=(\d+)-(\d*)/.exec(range);
+    const match = /bytes=(\d*)-(\d*)/.exec(range);
     if (match) {
-      const start = parseInt(match[1], 10);
-      const end = match[2] ? Math.min(parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
-      if (start >= 0 && start <= end && start < fileSize) {
+      let start;
+      let end;
+      if (!match[1] && match[2]) {
+        // Suffix byte range: last N bytes (e.g. bytes=-65536)
+        const suffixLen = parseInt(match[2], 10);
+        start = Math.max(0, fileSize - suffixLen);
+        end = fileSize - 1;
+      } else {
+        start = match[1] ? parseInt(match[1], 10) : 0;
+        end = match[2] ? Math.min(parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < fileSize) {
         res.writeHead(206, {
           'Content-Range': `bytes ${start}-${end}/${fileSize}`,
           'Content-Length': end - start + 1,
         });
-        fs.createReadStream(filePath, { start, end }).pipe(res);
+        pipeStream(fs.createReadStream(filePath, { start, end }));
         return;
       }
+      res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` });
+      res.end();
+      return;
     }
   }
 
   res.writeHead(200, { 'Content-Length': fileSize });
-  fs.createReadStream(filePath).pipe(res);
+  pipeStream(fs.createReadStream(filePath));
 }
 
 function servePdfWithRange(req, res, filePath) {
   serveFileWithRange(req, res, filePath, 'application/pdf');
+}
+
+function resolveBundledFile(map, rescanFn, rootDir, relPath, isAllowedExt) {
+  let mapped =
+    map.get(relPath) || map.get(relPath.normalize('NFC')) || map.get(relPath.normalize('NFD'));
+  if (!mapped) {
+    rescanFn();
+    mapped =
+      map.get(relPath) || map.get(relPath.normalize('NFC')) || map.get(relPath.normalize('NFD'));
+  }
+  if (mapped && fs.existsSync(mapped) && isInsideDir(mapped, rootDir) && isAllowedExt(mapped)) {
+    return mapped;
+  }
+  const candidate = path.resolve(rootDir, relPath);
+  if (
+    isInsideDir(candidate, rootDir) &&
+    isAllowedExt(candidate) &&
+    fs.existsSync(candidate) &&
+    fs.statSync(candidate).isFile()
+  ) {
+    return candidate;
+  }
+  return null;
 }
 
 function startStaticServer(preferredPort) {
@@ -339,22 +436,24 @@ function startStaticServer(preferredPort) {
           return;
         }
 
-        // Bundled book file streaming endpoint (supports Range for large PDFs)
+        // Bundled book file streaming endpoint (supports Range + HEAD for large 100 MB+ PDFs)
         if (rawPath.startsWith('/__bundled-books__/file/')) {
           const encoded = rawPath.slice('/__bundled-books__/file/'.length);
           const relPath = decodeURIComponent(encoded);
-          const resolvedBooksRoot = path.resolve(BOOKS_DIR);
-          const candidate = path.resolve(BOOKS_DIR, relPath);
-          if (
-            !candidate.startsWith(resolvedBooksRoot + path.sep) ||
-            !candidate.toLowerCase().endsWith('.pdf') ||
-            !fs.existsSync(candidate)
-          ) {
+          const resolved = resolveBundledFile(
+            bundledBooksMap,
+            scanBundledBooks,
+            BOOKS_DIR,
+            relPath,
+            (p) => p.toLowerCase().endsWith('.pdf')
+          );
+          if (!resolved) {
+            console.warn('[static-server] Bundled book not found:', relPath, 'in', BOOKS_DIR);
             res.writeHead(404);
             res.end('Book not found');
             return;
           }
-          servePdfWithRange(req, res, candidate);
+          servePdfWithRange(req, res, resolved);
           return;
         }
 
@@ -373,19 +472,21 @@ function startStaticServer(preferredPort) {
         if (rawPath.startsWith('/__bundled-songs__/file/')) {
           const encoded = rawPath.slice('/__bundled-songs__/file/'.length);
           const relPath = decodeURIComponent(encoded);
-          const resolvedSongsRoot = path.resolve(SONGS_DIR);
-          const candidate = path.resolve(SONGS_DIR, relPath);
-          const ext = path.extname(candidate).toLowerCase();
-          if (
-            !candidate.startsWith(resolvedSongsRoot + path.sep) ||
-            !AUDIO_EXTS.has(ext) ||
-            !fs.existsSync(candidate)
-          ) {
+          const resolved = resolveBundledFile(
+            bundledSongsMap,
+            scanBundledSongs,
+            SONGS_DIR,
+            relPath,
+            (p) => AUDIO_EXTS.has(path.extname(p).toLowerCase())
+          );
+          if (!resolved) {
+            console.warn('[static-server] Bundled song not found:', relPath, 'in', SONGS_DIR);
             res.writeHead(404);
             res.end('Song not found');
             return;
           }
-          serveFileWithRange(req, res, candidate, MIME_TYPES[ext] || 'audio/mpeg');
+          const ext = path.extname(resolved).toLowerCase();
+          serveFileWithRange(req, res, resolved, MIME_TYPES[ext] || 'audio/mpeg');
           return;
         }
 
@@ -393,14 +494,9 @@ function startStaticServer(preferredPort) {
         if (rawPath.startsWith('/__bundled-songs__/cover/')) {
           const encoded = rawPath.slice('/__bundled-songs__/cover/'.length);
           const relPath = decodeURIComponent(encoded);
-          const resolvedSongsRoot = path.resolve(SONGS_DIR);
           const candidate = path.resolve(SONGS_DIR, relPath);
           const ext = path.extname(candidate).toLowerCase();
-          if (
-            !candidate.startsWith(resolvedSongsRoot + path.sep) ||
-            !IMAGE_EXTS.has(ext) ||
-            !fs.existsSync(candidate)
-          ) {
+          if (!isInsideDir(candidate, SONGS_DIR) || !IMAGE_EXTS.has(ext) || !fs.existsSync(candidate)) {
             res.writeHead(404);
             res.end('Cover not found');
             return;

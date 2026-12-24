@@ -31,7 +31,7 @@ import {
   WhiteboardPagesGridModal,
 } from './components/WhiteboardPagesPanel';
 import { NCTBReader } from './components/NCTBReader';
-import { PDFReader } from './components/PDFReader';
+import { PDFReader, StreamedBookSource } from './components/PDFReader';
 import { PPTXPlayer } from './components/PPTXPlayer';
 import { Lab3DView } from './components/Lab3DView';
 import { QuizView } from './components/QuizView';
@@ -202,6 +202,7 @@ export default function App() {
   // Uploaded Books (managed in Settings)
   const [uploadedBooks, setUploadedBooks] = useState<UploadedBook[]>([]);
   const [activePdfFile, setActivePdfFile] = useState<File | null>(null);
+  const [activePdfStream, setActivePdfStream] = useState<StreamedBookSource | null>(null);
 
   // History for Undo / Redo
   const [history, setHistory] = useState<WhiteboardPage[]>([]);
@@ -340,12 +341,35 @@ export default function App() {
     [pages]
   );
 
-  // Open an uploaded PDF book from IndexedDB
+  // Open a built-in EXE book via instant HTTP Range streaming, or an uploaded PDF from IndexedDB
   const handleOpenUploadedBook = useCallback(
     async (id: string, targetSplit: boolean = false) => {
+      if (id.startsWith('bundled::')) {
+        const meta = uploadedBooks.find((b) => b.id === id);
+        const relPath = id.slice('bundled::'.length);
+        const url =
+          meta?.bundledUrl || `/__bundled-books__/file/${encodeURIComponent(relPath)}`;
+        soundEffects.playPageFlip();
+        setActivePdfFile(null);
+        setActivePdfStream({
+          id,
+          url,
+          fileName: meta?.fileName || relPath.split('/').pop() || 'book.pdf',
+          fileSize: meta?.fileSize || 0,
+        });
+        if (targetSplit || viewMode === 'split') {
+          setSplitLeftType('pdf');
+          setViewMode('split');
+        } else {
+          setViewMode('pdf');
+        }
+        return;
+      }
+
       const file = await offlineLibrary.getUploadedBookFile(id);
       if (file) {
         soundEffects.playPageFlip();
+        setActivePdfStream(null);
         setActivePdfFile(file);
         if (targetSplit || viewMode === 'split') {
           setSplitLeftType('pdf');
@@ -355,7 +379,7 @@ export default function App() {
         }
       }
     },
-    [viewMode]
+    [uploadedBooks, viewMode]
   );
 
   const handleDeleteUploadedBook = useCallback(async (id: string) => {
@@ -376,6 +400,7 @@ export default function App() {
     setFavoriteIds([]);
     setRollRange(DEFAULT_ROLL_RANGE);
     setActivePdfFile(null);
+    setActivePdfStream(null);
   }, []);
 
   // Push Page state to History for Undo
@@ -669,7 +694,9 @@ export default function App() {
       : viewMode === 'nctb'
       ? 'Books'
       : viewMode === 'pdf'
-      ? activePdfFile
+      ? activePdfStream
+        ? activePdfStream.fileName
+        : activePdfFile
         ? activePdfFile.name
         : 'PDF Reader'
       : viewMode === 'pptx'
@@ -875,12 +902,17 @@ export default function App() {
         {viewMode === 'pdf' && (
           <PDFReader
             initialFile={activePdfFile}
+            initialBookUrl={activePdfStream}
             uploadedBooks={uploadedBooks}
             onOpenUploadedBook={(id) => handleOpenUploadedBook(id, false)}
             onOpenSettings={() => setViewMode('settings')}
             onSendToWhiteboard={handleSendToWhiteboard}
-            onQuizFromPdf={(file, page) => {
-              setQuizHandoff({ file: file || activePdfFile, page });
+            onQuizFromPdf={(file, page, bookId) => {
+              setQuizHandoff({
+                file: bookId ? null : file || activePdfFile,
+                bookId: bookId || activePdfStream?.id || null,
+                page,
+              });
               setViewMode('quiz');
             }}
             onOpenSplitScreen={() => {
@@ -963,6 +995,7 @@ export default function App() {
               ) : splitLeftType === 'pdf' ? (
                 <PDFReader
                   initialFile={activePdfFile}
+                  initialBookUrl={activePdfStream}
                   uploadedBooks={uploadedBooks}
                   onOpenUploadedBook={(id) => handleOpenUploadedBook(id, true)}
                   onOpenSettings={() => setViewMode('settings')}
