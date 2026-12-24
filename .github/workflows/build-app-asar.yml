@@ -1,0 +1,67 @@
+name: Build Fast App Update (app.asar only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build-app-asar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install web dependencies
+        run: |
+          if [ -f package-lock.json ]; then rm -f package-lock.json; fi
+          npm install --legacy-peer-deps
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Stage app.asar contents (code only — no books/songs)
+        run: |
+          rm -rf asar-stage asar-out
+          mkdir -p asar-stage/dist asar-stage/electron asar-out
+          cp -r dist/. asar-stage/dist/
+          cp electron/main.cjs asar-stage/electron/
+          cp electron/preload.cjs asar-stage/electron/
+          cp electron/icon.ico asar-stage/electron/
+          cp electron/icon.png asar-stage/electron/
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const minimal = {
+              name: pkg.name,
+              version: pkg.version,
+              description: pkg.description,
+              author: pkg.author,
+              type: pkg.type,
+              main: pkg.main
+            };
+            fs.writeFileSync("asar-stage/package.json", JSON.stringify(minimal, null, 2));
+          '
+
+      - name: Pack app.asar
+        run: |
+          npx --yes @electron/asar pack asar-stage asar-out/app.asar
+          cp electron/Update-MATRAYAN-BOARD.bat asar-out/Update-MATRAYAN-BOARD.bat
+          ls -lh asar-out/
+
+      - name: Upload app.asar update artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MATRAYAN-BOARD-app-asar
+          path: asar-out/*
+          if-no-files-found: error

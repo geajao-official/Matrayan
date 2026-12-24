@@ -13,7 +13,7 @@ import {
   toBanglaDigits,
 } from './banglaDecoder';
 import { offlineLibrary } from './offlineLibrary';
-import { makeBookKey } from './pdfOcrConverter';
+import { makeBookKey, openPdfDocument, PdfSource } from './pdfOcrConverter';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -387,10 +387,8 @@ export async function detectOnDeviceAI(): Promise<OnDeviceAIStatus> {
   return { available: false, label: 'Offline NCTB NLP' };
 }
 
-export async function getPdfPageCount(file: File): Promise<number> {
-  const buf = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf), useSystemFonts: true });
-  const doc = await loadingTask.promise;
+export async function getPdfPageCount(source: PdfSource): Promise<number> {
+  const { loadingTask, doc } = await openPdfDocument(source, { useSystemFonts: true });
   const count = doc.numPages;
   await loadingTask.destroy().catch(() => {});
   return count;
@@ -399,11 +397,12 @@ export async function getPdfPageCount(file: File): Promise<number> {
 /**
  * Render a low-res preview image (data URL) of a PDF page so scanned image-only PDFs can be inspected directly.
  */
-export async function renderPdfPagePreview(file: File, pageNumber: number): Promise<string | null> {
+export async function renderPdfPagePreview(
+  source: PdfSource,
+  pageNumber: number
+): Promise<string | null> {
   try {
-    const buf = await file.arrayBuffer();
-    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf), useSystemFonts: true });
-    const doc = await loadingTask.promise;
+    const { loadingTask, doc } = await openPdfDocument(source, { useSystemFonts: true });
     const pNum = Math.max(1, Math.min(pageNumber, doc.numPages));
     const page = await doc.getPage(pNum);
     const vp = page.getViewport({ scale: 1.1 });
@@ -429,24 +428,21 @@ export async function renderPdfPagePreview(file: File, pageNumber: number): Prom
  * and broken Bangla pre-kar/conjunct repair.
  */
 export async function extractPdfPagesText(
-  file: File,
+  source: PdfSource,
   fromPage: number,
   toPage: number,
   bookPageOffset: number,
   onProgress?: (progress: QuizGenerationProgress) => void
 ): Promise<PdfExtractionResult> {
-  const buf = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({
-    data: new Uint8Array(buf),
+  const { loadingTask, doc } = await openPdfDocument(source, {
     useSystemFonts: true,
     disableFontFace: false,
   });
-  const doc = await loadingTask.promise;
 
   const start = Math.max(1, Math.min(fromPage, doc.numPages));
   const end = Math.max(start, Math.min(toPage, doc.numPages));
   const totalPagesToScan = end - start + 1;
-  const cachedOcrMap = await offlineLibrary.getOcrPages(makeBookKey(file), start, end);
+  const cachedOcrMap = await offlineLibrary.getOcrPages(makeBookKey(source), start, end);
   const pages: ExtractedBookPage[] = [];
   const fontSet = new Set<string>();
   let detectedBijoyAny = false;

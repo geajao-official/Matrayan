@@ -18,8 +18,8 @@ import { FORMULA_BANK } from '../data/sampleFormulas';
 import { soundEffects } from '../services/audio';
 import { RollRange } from '../services/storage';
 import { SlidingTabs } from './ui/SlidingTabs';
-import { SpringToggle } from './ui/SpringToggle';
 import { EclipseToggle } from './ui/EclipseToggle';
+import { CurtainToggle, BrassToggle, InkToggle } from './ui/SignatureToggles';
 import confetti from 'canvas-confetti';
 
 interface ClassroomToolsProps {
@@ -432,7 +432,7 @@ export const ClassroomTools: React.FC<ClassroomToolsProps> = ({
                 Range {rollRange.start}–{rollRange.end} · {pickedHistory.length}/{totalRolls} called
               </p>
             </div>
-            <SpringToggle
+            <InkToggle
               checked={avoidRepeats}
               onChange={(val) => setAvoidRepeats(val)}
               label="Avoid repeat rolls"
@@ -467,7 +467,7 @@ export const ClassroomTools: React.FC<ClassroomToolsProps> = ({
                 <p className="text-[11px] text-neutral-500">Pull-down reveal shade</p>
               </div>
             </div>
-            <SpringToggle
+            <CurtainToggle
               checked={curtainActive}
               onChange={() => onToggleCurtain()}
               label="Toggle Curtain"
@@ -482,7 +482,7 @@ export const ClassroomTools: React.FC<ClassroomToolsProps> = ({
                 <p className="text-[11px] text-neutral-500">Draggable 30 cm ruler</p>
               </div>
             </div>
-            <SpringToggle
+            <BrassToggle
               checked={rulerActive}
               onChange={() => onToggleRuler()}
               label="Toggle Ruler"
@@ -497,7 +497,7 @@ export const ClassroomTools: React.FC<ClassroomToolsProps> = ({
                 <p className="text-[11px] text-neutral-500">Draw calibrated circles & arcs</p>
               </div>
             </div>
-            <SpringToggle
+            <BrassToggle
               checked={compassActive}
               onChange={() => onToggleCompass()}
               label="Toggle Compass"
@@ -512,7 +512,7 @@ export const ClassroomTools: React.FC<ClassroomToolsProps> = ({
                 <p className="text-[11px] text-neutral-500">Measure & draw 0°–180° angles</p>
               </div>
             </div>
-            <SpringToggle
+            <BrassToggle
               checked={protractorActive}
               onChange={() => onToggleProtractor()}
               label="Toggle Protractor"

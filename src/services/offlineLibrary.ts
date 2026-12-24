@@ -1,11 +1,19 @@
 import { NCTBGrade, SlideDeck, UploadedBook } from '../types';
 
 const DB_NAME = 'nctb_smartboard_library_v1';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_BOOKS = 'books';
 const STORE_DECKS = 'decks';
 const STORE_OCR = 'ocr_pages';
 const STORE_ANNOTATIONS = 'pdf_annotations';
+const STORE_PPTX_FILES = 'pptx_files';
+
+interface StoredPptxFileRecord {
+  id: string;
+  fileName: string;
+  blob: Blob;
+  updatedAt: number;
+}
 
 interface StoredBookRecord extends UploadedBook {
   blob: Blob;
@@ -47,6 +55,9 @@ function openLibraryDB(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_ANNOTATIONS)) {
         const annotStore = db.createObjectStore(STORE_ANNOTATIONS, { keyPath: 'key' });
         annotStore.createIndex('bookKey', 'bookKey', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_PPTX_FILES)) {
+        db.createObjectStore(STORE_PPTX_FILES, { keyPath: 'id' });
       }
     };
 
@@ -217,25 +228,57 @@ export const offlineLibrary = {
     }
   },
 
-  async saveUploadedDeck(deck: SlideDeck): Promise<void> {
+  async saveUploadedDeck(deck: SlideDeck, rawFile?: File): Promise<void> {
     const db = await openLibraryDB();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_DECKS, 'readwrite');
-      const store = tx.objectStore(STORE_DECKS);
-      const req = store.put(deck);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction(
+        rawFile ? [STORE_DECKS, STORE_PPTX_FILES] : [STORE_DECKS],
+        'readwrite'
+      );
+      tx.objectStore(STORE_DECKS).put(deck);
+      if (rawFile) {
+        const fileRec: StoredPptxFileRecord = {
+          id: deck.id,
+          fileName: rawFile.name,
+          blob: rawFile,
+          updatedAt: Date.now(),
+        };
+        tx.objectStore(STORE_PPTX_FILES).put(fileRec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
     });
+  },
+
+  async getUploadedDeckFile(id: string): Promise<File | null> {
+    try {
+      const db = await openLibraryDB();
+      const rec = await new Promise<StoredPptxFileRecord | undefined>((resolve, reject) => {
+        const tx = db.transaction(STORE_PPTX_FILES, 'readonly');
+        const req = tx.objectStore(STORE_PPTX_FILES).get(id);
+        req.onsuccess = () => resolve(req.result as StoredPptxFileRecord | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (!rec || !rec.blob) return null;
+      return new File([rec.blob], rec.fileName || 'presentation.pptx', {
+        type:
+          rec.blob.type ||
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      });
+    } catch (err) {
+      console.warn('Failed to retrieve presentation file:', err);
+      return null;
+    }
   },
 
   async deleteUploadedDeck(id: string): Promise<void> {
     const db = await openLibraryDB();
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_DECKS, 'readwrite');
-      const store = tx.objectStore(STORE_DECKS);
-      const req = store.delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction([STORE_DECKS, STORE_PPTX_FILES], 'readwrite');
+      tx.objectStore(STORE_DECKS).delete(id);
+      tx.objectStore(STORE_PPTX_FILES).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
     });
   },
 
@@ -447,13 +490,14 @@ export const offlineLibrary = {
       const db = await openLibraryDB();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(
-          [STORE_BOOKS, STORE_DECKS, STORE_OCR, STORE_ANNOTATIONS],
+          [STORE_BOOKS, STORE_DECKS, STORE_OCR, STORE_ANNOTATIONS, STORE_PPTX_FILES],
           'readwrite'
         );
         tx.objectStore(STORE_BOOKS).clear();
         tx.objectStore(STORE_DECKS).clear();
         tx.objectStore(STORE_OCR).clear();
         tx.objectStore(STORE_ANNOTATIONS).clear();
+        tx.objectStore(STORE_PPTX_FILES).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });

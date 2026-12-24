@@ -1,7 +1,9 @@
-const { app, BrowserWindow, shell, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, Menu, ipcMain, dialog } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { spawn, execFileSync } = require('child_process');
 
 const PREFERRED_PORT = 47823;
 const DIST_DIR = path.join(__dirname, '..', 'dist');
@@ -14,6 +16,58 @@ const SONGS_DIR = app.isPackaged
 
 const AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.webm', '.opus']);
 const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const PRESENTATION_EXTS = new Set(['.pptx', '.ppt', '.ppsx', '.pps', '.potx', '.pot', '.pptm', '.ppsm', '.potm']);
+
+function sanitizeFileName(name) {
+  const base = path.basename(String(name || 'presentation.pptx')).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  const ext = path.extname(base).toLowerCase();
+  if (!PRESENTATION_EXTS.has(ext)) return `${base || 'presentation'}.pptx`;
+  return base || 'presentation.pptx';
+}
+
+function findPowerPointExecutable() {
+  if (process.platform !== 'win32') return null;
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const candidates = [
+    path.join(programFiles, 'Microsoft Office', 'root', 'Office16', 'POWERPNT.EXE'),
+    path.join(programFilesX86, 'Microsoft Office', 'root', 'Office16', 'POWERPNT.EXE'),
+    path.join(programFiles, 'Microsoft Office', 'Office16', 'POWERPNT.EXE'),
+    path.join(programFilesX86, 'Microsoft Office', 'Office16', 'POWERPNT.EXE'),
+    path.join(programFiles, 'Microsoft Office', 'Office15', 'POWERPNT.EXE'),
+    path.join(programFilesX86, 'Microsoft Office', 'Office15', 'POWERPNT.EXE'),
+    path.join(programFiles, 'Microsoft Office', 'Office14', 'POWERPNT.EXE'),
+    path.join(programFilesX86, 'Microsoft Office', 'Office14', 'POWERPNT.EXE'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // ignore
+    }
+  }
+  const regKeys = [
+    'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\powerpnt.exe',
+    'HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\powerpnt.exe',
+  ];
+  for (const key of regKeys) {
+    try {
+      const output = execFileSync('reg', ['query', key, '/ve'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 2500,
+      });
+      const match = output.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
+      if (match && match[1]) {
+        const exePath = match[1].trim().replace(/^"|"$/g, '');
+        if (exePath && fs.existsSync(exePath)) return exePath;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -628,6 +682,100 @@ if (!gotLock) {
       ensureSongsFolder();
       await shell.openPath(SONGS_DIR);
       return SONGS_DIR;
+    });
+
+    ipcMain.handle('check-powerpoint', async () => {
+      const executablePath = findPowerPointExecutable();
+      return {
+        available: Boolean(executablePath),
+        executablePath: executablePath || null,
+      };
+    });
+
+    ipcMain.handle('pick-powerpoint-file', async () => {
+      const res = await dialog.showOpenDialog(mainWindow || undefined, {
+        title: 'Open PowerPoint Presentation',
+        properties: ['openFile'],
+        filters: [
+          {
+            name: 'PowerPoint Presentations',
+            extensions: ['pptx', 'ppsx', 'potx', 'pptm', 'ppsm', 'potm', 'ppt', 'pps'],
+          },
+        ],
+      });
+      if (res.canceled || !res.filePaths || res.filePaths.length === 0) return null;
+      const filePath = res.filePaths[0];
+      const ext = path.extname(filePath).toLowerCase();
+      if (!PRESENTATION_EXTS.has(ext)) return null;
+      const stat = fs.statSync(filePath);
+      return {
+        filePath,
+        fileName: path.basename(filePath),
+        fileSize: stat.size,
+      };
+    });
+
+    ipcMain.handle('read-presentation-file', async (_event, filePath) => {
+      if (typeof filePath !== 'string' || !filePath) return null;
+      const ext = path.extname(filePath).toLowerCase();
+      if (!PRESENTATION_EXTS.has(ext) || !fs.existsSync(filePath)) return null;
+      const buf = fs.readFileSync(filePath);
+      return {
+        fileName: path.basename(filePath),
+        bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+      };
+    });
+
+    ipcMain.handle('open-in-powerpoint', async (_event, payload) => {
+      try {
+        const opts = payload && typeof payload === 'object' ? payload : {};
+        let targetPath = null;
+
+        if (
+          typeof opts.filePath === 'string' &&
+          opts.filePath &&
+          PRESENTATION_EXTS.has(path.extname(opts.filePath).toLowerCase()) &&
+          fs.existsSync(opts.filePath)
+        ) {
+          targetPath = opts.filePath;
+        } else if (opts.bytes) {
+          const tempDir = path.join(os.tmpdir(), 'matrayan-presentations');
+          fs.mkdirSync(tempDir, { recursive: true });
+          const safeName = sanitizeFileName(opts.fileName);
+          targetPath = path.join(tempDir, safeName);
+          const buf = Buffer.isBuffer(opts.bytes)
+            ? opts.bytes
+            : Buffer.from(opts.bytes);
+          fs.writeFileSync(targetPath, buf);
+        }
+
+        if (!targetPath) {
+          return { ok: false, error: 'Presentation file is not available on disk.' };
+        }
+
+        const pptExe = findPowerPointExecutable();
+        if (pptExe) {
+          const args = opts.startSlideShow ? ['/S', targetPath] : [targetPath];
+          const child = spawn(pptExe, args, {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false,
+          });
+          child.unref();
+          return { ok: true, mode: 'powerpoint', path: targetPath };
+        }
+
+        const openError = await shell.openPath(targetPath);
+        if (openError) {
+          return { ok: false, error: openError };
+        }
+        return { ok: true, mode: 'default-app', path: targetPath };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err && err.message ? err.message : 'Failed to launch PowerPoint.',
+        };
+      }
     });
 
     const started = await startStaticServer(PREFERRED_PORT);

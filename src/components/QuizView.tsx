@@ -34,6 +34,7 @@ import { offlineLibrary } from '../services/offlineLibrary';
 import { storageService } from '../services/storage';
 import { soundEffects } from '../services/audio';
 import { SpringToggle } from './ui/SpringToggle';
+import { InkToggle } from './ui/SignatureToggles';
 import {
   BANGLA_OPTION_LABELS,
   ENGLISH_OPTION_LABELS,
@@ -53,7 +54,20 @@ import { SlidingTabs } from './ui/SlidingTabs';
 import { VelocitySlider } from './ui/VelocitySlider';
 import { HoldToDeleteButton } from './ui/HoldToDeleteButton';
 import { PdfOcrConverter } from './PdfOcrConverter';
-import { OcrConvertedPage } from '../services/pdfOcrConverter';
+import { makeBookKey, OcrConvertedPage, PdfSource } from '../services/pdfOcrConverter';
+
+async function resolveBookPdfSource(book: UploadedBook): Promise<PdfSource | null> {
+  if (book.id.startsWith('bundled::')) {
+    const relPath = book.id.slice('bundled::'.length);
+    const url = book.bundledUrl || `/__bundled-books__/file/${encodeURIComponent(relPath)}`;
+    return {
+      url,
+      fileName: book.fileName || relPath.split('/').pop() || 'book.pdf',
+      fileSize: book.fileSize || 0,
+    };
+  }
+  return offlineLibrary.getUploadedBookFile(book.id);
+}
 
 type QuizTab = 'create' | 'convert' | 'practice' | 'saved';
 type SourceKind = 'book' | 'pdf' | 'text';
@@ -195,6 +209,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   const [includeAnswersOnSend, setIncludeAnswersOnSend] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const userPickedSourceRef = useRef<boolean>(false);
 
   useEffect(() => {
     detectOnDeviceAI().then((status) => {
@@ -203,13 +218,19 @@ export const QuizView: React.FC<QuizViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!selectedBookId && uploadedBooks.length > 0) {
-      setSelectedBookId(uploadedBooks[0].id);
+    if (uploadedBooks.length > 0) {
+      if (!selectedBookId) {
+        setSelectedBookId(uploadedBooks[0].id);
+      }
+      if (!userPickedSourceRef.current && !initialFile && sourceKind === 'text') {
+        setSourceKind('book');
+      }
     }
-  }, [uploadedBooks, selectedBookId]);
+  }, [uploadedBooks, selectedBookId, initialFile, sourceKind]);
 
   useEffect(() => {
     if (initialFile) {
+      userPickedSourceRef.current = true;
       setSourceKind('pdf');
       setLocalPdfFile(initialFile);
       setActiveTab('create');
@@ -221,6 +242,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
       return;
     }
     if (initialBookId) {
+      userPickedSourceRef.current = true;
       setSourceKind('book');
       setSelectedBookId(initialBookId);
       setActiveTab('create');
@@ -239,11 +261,11 @@ export const QuizView: React.FC<QuizViewProps> = ({
         if (sourceKind === 'book' && selectedBookId) {
           const book = uploadedBooks.find((b) => b.id === selectedBookId);
           if (!book) return;
-          const file = await offlineLibrary.getUploadedBookFile(selectedBookId);
-          if (!file || cancelled) return;
-          const count = await getPdfPageCount(file);
+          const source = await resolveBookPdfSource(book);
+          if (!source || cancelled) return;
+          const count = await getPdfPageCount(source);
           if (cancelled) return;
-          const offset = storageService.getBookPageOffset(`${file.name}_${file.size}`);
+          const offset = storageService.getBookPageOffset(makeBookKey(source));
           setPdfPageCount(count);
           setBookPageOffset(offset);
           setFromPage((prev) => Math.max(1, Math.min(prev, count)));
@@ -254,9 +276,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
         } else if (sourceKind === 'pdf' && localPdfFile) {
           const count = await getPdfPageCount(localPdfFile);
           if (cancelled) return;
-          const offset = storageService.getBookPageOffset(
-            `${localPdfFile.name}_${localPdfFile.size}`
-          );
+          const offset = storageService.getBookPageOffset(makeBookKey(localPdfFile));
           setPdfPageCount(count);
           setBookPageOffset(offset);
           setFromPage((prev) => Math.max(1, Math.min(prev, count)));
@@ -268,7 +288,8 @@ export const QuizView: React.FC<QuizViewProps> = ({
           setPdfPageCount(0);
           setBookPageOffset(0);
         }
-      } catch {
+      } catch (err) {
+        console.warn('[QuizView] Could not inspect PDF page count:', err);
         if (!cancelled) setPdfPageCount(0);
       }
     };
@@ -334,7 +355,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
         sourceName = pastedTitle.trim() || 'Pasted Notes';
         pages = [{ pdfPage: 1, text: trimmed }];
       } else {
-        let file: File | null = null;
+        let pdfSource: PdfSource | null = null;
         if (sourceKind === 'book') {
           const book = uploadedBooks.find((b) => b.id === selectedBookId);
           if (!book) {
@@ -344,7 +365,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
             return;
           }
           sourceName = book.title;
-          file = await offlineLibrary.getUploadedBookFile(book.id);
+          pdfSource = await resolveBookPdfSource(book);
         } else {
           if (!localPdfFile) {
             setErrorMsg('Choose a local PDF file from your device first.');
@@ -353,10 +374,10 @@ export const QuizView: React.FC<QuizViewProps> = ({
             return;
           }
           sourceName = localPdfFile.name.replace(/\.pdf$/i, '');
-          file = localPdfFile;
+          pdfSource = localPdfFile;
         }
 
-        if (!file) {
+        if (!pdfSource) {
           setErrorMsg('Could not open the selected PDF file from offline storage.');
           setIsGenerating(false);
           soundEffects.playError();
@@ -368,13 +389,13 @@ export const QuizView: React.FC<QuizViewProps> = ({
           safeFrom,
           Math.min(toPage, pdfPageCount ? Math.min(pdfPageCount, safeFrom + 39) : safeFrom + 39)
         );
-        const offset = storageService.getBookPageOffset(`${file.name}_${file.size}`);
+        const offset = storageService.getBookPageOffset(makeBookKey(pdfSource));
         pageRange =
           offset !== 0
             ? `Book p.${safeFrom + offset}–${safeTo + offset} (PDF ${safeFrom}–${safeTo})`
             : `Pages ${safeFrom}–${safeTo}`;
 
-        const extraction = await extractPdfPagesText(file, safeFrom, safeTo, offset, (p) => {
+        const extraction = await extractPdfPagesText(pdfSource, safeFrom, safeTo, offset, (p) => {
           setProgress(p);
         });
 
@@ -384,7 +405,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
         }
 
         if (extraction.diagnostics.isScanned) {
-          const preview = await renderPdfPagePreview(file, safeFrom);
+          const preview = await renderPdfPagePreview(pdfSource, safeFrom);
           setScannedPreviewUrl(preview);
           setErrorMsg(
             `PDF pages ${safeFrom}–${safeTo} appear to be scanned images without a selectable text layer. Try a different page range or paste the page text directly to generate NCTB quizzes offline.`
@@ -692,6 +713,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
                         items={SOURCE_TABS}
                         value={sourceKind}
                         onChange={(next) => {
+                          userPickedSourceRef.current = true;
                           setSourceKind(next);
                           setErrorMsg(null);
                           setScannedPreviewUrl(null);
@@ -737,6 +759,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
                           >
                             {uploadedBooks.map((b) => (
                               <option key={b.id} value={b.id}>
+                                {b.isBundled ? '[Built-in] ' : ''}
                                 {b.title} ({b.grade}{b.subject ? ` · ${b.subject}` : ''})
                               </option>
                             ))}
@@ -1272,10 +1295,11 @@ export const QuizView: React.FC<QuizViewProps> = ({
 
                   <div className="pt-4 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-3">
                     <div className="inline-flex items-center gap-2.5 text-xs text-neutral-600">
-                      <SpringToggle
+                      <InkToggle
                         checked={includeAnswersOnSend}
                         onChange={setIncludeAnswersOnSend}
                         label="Include answer key on board"
+                        size="sm"
                       />
                       <span>Include answer key on board</span>
                     </div>

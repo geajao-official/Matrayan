@@ -29,6 +29,8 @@ import { storageService } from '../services/storage';
 import { offlineLibrary } from '../services/offlineLibrary';
 import { UploadedBook } from '../types';
 import { VelocitySlider } from './ui/VelocitySlider';
+import { BookLoadingAnimation } from './ui/BookLoadingAnimation';
+import { InkToggle } from './ui/SignatureToggles';
 
 const AUTO_SAVE_ANNOT_KEY = 'matrayan_pdf_annot_autosave_v1';
 
@@ -461,6 +463,11 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
   const [zoomLevel, setZoomLevel] = useState(100);
   const [availableWidth, setAvailableWidth] = useState(900);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadProgress, setLoadProgress] = useState<{
+    loaded: number;
+    total: number;
+    label: string;
+  }>({ loaded: 0, total: 0, label: 'Opening book…' });
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [needsPassword, setNeedsPassword] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
@@ -627,6 +634,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
 
   const loadPDFUrl = useCallback(async (source: StreamedBookSource, password?: string) => {
     setIsLoading(true);
+    setLoadProgress({ loaded: 0, total: source.fileSize || 0, label: 'Opening book…' });
     setErrorMessage(null);
     setNeedsPassword(false);
     setPendingFile(null);
@@ -646,6 +654,18 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
         disableAutoFetch: true,
         disableStream: false,
       });
+      let lastReported = 0;
+      loadingTask.onProgress = ({ loaded, total }: { loaded: number; total: number }) => {
+        const effTotal = total > 0 ? total : source.fileSize || 0;
+        if (loaded - lastReported >= 131072 || (effTotal > 0 && loaded >= effTotal) || lastReported === 0) {
+          lastReported = loaded;
+          setLoadProgress({
+            loaded,
+            total: effTotal,
+            label: effTotal > 0 && loaded >= effTotal ? 'Preparing pages…' : 'Loading book…',
+          });
+        }
+      };
       loadingTaskRef.current = loadingTask;
 
       const doc = await loadingTask.promise;
@@ -689,16 +709,47 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
         // Fallback: try direct full fetch if HTTP Range streaming hit an edge case
         try {
           console.warn('[PDFReader] Range stream failed, retrying direct fetch:', source.url, err);
+          setLoadProgress({ loaded: 0, total: source.fileSize || 0, label: 'Loading full book…' });
           const absoluteUrl = new URL(source.url, window.location.origin).href;
           const res = await fetch(absoluteUrl);
           if (!res.ok) {
             throw new Error(`HTTP ${res.status} while reading ${source.fileName}`);
           }
-          const buf = await res.arrayBuffer();
+          const headerLen = Number(res.headers.get('content-length') || '0');
+          const totalBytes = headerLen > 0 ? headerLen : source.fileSize || 0;
+          let pdfBytes: Uint8Array;
+          if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let received = 0;
+            let lastUpdate = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                received += value.byteLength;
+                if (received - lastUpdate >= 262144 || (totalBytes > 0 && received >= totalBytes)) {
+                  lastUpdate = received;
+                  setLoadProgress({ loaded: received, total: totalBytes, label: 'Loading full book…' });
+                }
+              }
+            }
+            pdfBytes = new Uint8Array(received);
+            let offset = 0;
+            for (const c of chunks) {
+              pdfBytes.set(c, offset);
+              offset += c.byteLength;
+            }
+          } else {
+            const buf = await res.arrayBuffer();
+            pdfBytes = new Uint8Array(buf);
+          }
+          setLoadProgress({ loaded: pdfBytes.byteLength, total: pdfBytes.byteLength, label: 'Preparing pages…' });
           const prevTask = loadingTaskRef.current;
           if (prevTask) prevTask.destroy().catch(() => {});
           const fallbackTask = pdfjsLib.getDocument({
-            data: new Uint8Array(buf),
+            data: pdfBytes,
             password: password || undefined,
           });
           loadingTaskRef.current = fallbackTask;
@@ -742,12 +793,15 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
 
   const loadPDFFile = useCallback(async (file: File, password?: string) => {
     setIsLoading(true);
+    setActiveFileName(file.name);
+    setLoadProgress({ loaded: 0, total: file.size, label: 'Opening book…' });
     setErrorMessage(null);
     setNeedsPassword(false);
     setPendingUrl(null);
 
     try {
       const buffer = await file.arrayBuffer();
+      setLoadProgress({ loaded: file.size, total: file.size, label: 'Preparing pages…' });
       const prevTask = loadingTaskRef.current;
       if (prevTask) {
         prevTask.destroy().catch(() => {});
@@ -1358,22 +1412,24 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
                       : 'Saved'}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={toggleAutoSave}
-                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition whitespace-nowrap cursor-pointer ${
-                    autoSaveAnnots
-                      ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                      : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-100'
-                  }`}
+                <div
+                  className="inline-flex items-center gap-1.5 pl-1"
                   title={
                     autoSaveAnnots
                       ? 'Auto-save is ON — every stroke saves offline automatically'
-                      : 'Auto-save is OFF — click to save annotations automatically'
+                      : 'Auto-save is OFF — toggle to save annotations automatically'
                   }
                 >
-                  {autoSaveAnnots ? 'Auto: On' : 'Auto: Off'}
-                </button>
+                  <span className="text-[10px] font-medium text-neutral-600 whitespace-nowrap">
+                    Auto
+                  </span>
+                  <InkToggle
+                    checked={autoSaveAnnots}
+                    onChange={() => toggleAutoSave()}
+                    label="Auto-save annotations"
+                    size="sm"
+                  />
+                </div>
                 {savedCount > 0 && (
                   <button
                     type="button"
@@ -1528,27 +1584,13 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
         className="flex-1 overflow-y-auto overflow-x-auto p-6 flex flex-col items-center gap-6 bg-neutral-100 relative"
       >
         {isLoading ? (
-          <div className="m-auto w-full max-w-xl space-y-5 py-6">
-            <div className="relative bg-white border border-neutral-200 rounded-lg shadow-sm overflow-hidden p-8 space-y-4 aspect-[3/4] max-h-[68vh] mx-auto">
-              <motion.div
-                initial={{ x: '-120%' }}
-                animate={{ x: '220%' }}
-                transition={{ repeat: Infinity, duration: 1.35, ease: 'easeInOut' }}
-                className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-neutral-200/55 to-transparent"
-              />
-              <motion.div
-                animate={{ opacity: [0.45, 0.85, 0.45] }}
-                transition={{ repeat: Infinity, duration: 1.6, ease: 'easeInOut' }}
-                className="h-5 w-2/3 rounded bg-neutral-200"
-              />
-              <div className="h-3 w-full rounded bg-neutral-100" />
-              <div className="h-3 w-11/12 rounded bg-neutral-100" />
-              <div className="h-3 w-4/5 rounded bg-neutral-100" />
-              <div className="h-36 w-full rounded-md bg-neutral-100 mt-4" />
-              <div className="h-3 w-full rounded bg-neutral-100" />
-              <div className="h-3 w-10/12 rounded bg-neutral-100" />
-              <div className="h-3 w-3/4 rounded bg-neutral-100" />
-            </div>
+          <div className="m-auto w-full max-w-sm bg-white border border-neutral-200 rounded-2xl shadow-sm">
+            <BookLoadingAnimation
+              title={activeFileName}
+              statusLabel={loadProgress.label}
+              loadedBytes={loadProgress.loaded}
+              totalBytes={loadProgress.total}
+            />
           </div>
         ) : needsPassword && (pendingFile || pendingUrl) ? (
           <form

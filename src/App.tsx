@@ -44,6 +44,7 @@ import { ScreenRuler } from './components/ScreenRuler';
 import { CompassOverlay } from './components/CompassOverlay';
 import { ProtractorOverlay } from './components/ProtractorOverlay';
 import { HiddenMediaPlayer } from './components/HiddenMediaPlayer';
+import { BookLoadingAnimation } from './components/ui/BookLoadingAnimation';
 
 // One-time reset requested earlier: clears prior saved pages, books, and slide decks once.
 const DID_CLEAR_ON_BOOT = storageService.runOneTimeClearIfNeeded('clear_all_saves_2026_12_21');
@@ -203,6 +204,7 @@ export default function App() {
   const [uploadedBooks, setUploadedBooks] = useState<UploadedBook[]>([]);
   const [activePdfFile, setActivePdfFile] = useState<File | null>(null);
   const [activePdfStream, setActivePdfStream] = useState<StreamedBookSource | null>(null);
+  const [openingBookTitle, setOpeningBookTitle] = useState<string | null>(null);
 
   // History for Undo / Redo
   const [history, setHistory] = useState<WhiteboardPage[]>([]);
@@ -366,17 +368,23 @@ export default function App() {
         return;
       }
 
-      const file = await offlineLibrary.getUploadedBookFile(id);
-      if (file) {
-        soundEffects.playPageFlip();
-        setActivePdfStream(null);
-        setActivePdfFile(file);
-        if (targetSplit || viewMode === 'split') {
-          setSplitLeftType('pdf');
-          setViewMode('split');
-        } else {
-          setViewMode('pdf');
+      const meta = uploadedBooks.find((b) => b.id === id);
+      setOpeningBookTitle(meta?.title || meta?.fileName || 'Book');
+      try {
+        const file = await offlineLibrary.getUploadedBookFile(id);
+        if (file) {
+          soundEffects.playPageFlip();
+          setActivePdfStream(null);
+          setActivePdfFile(file);
+          if (targetSplit || viewMode === 'split') {
+            setSplitLeftType('pdf');
+            setViewMode('split');
+          } else {
+            setViewMode('pdf');
+          }
         }
+      } finally {
+        setOpeningBookTitle(null);
       }
     },
     [uploadedBooks, viewMode]
@@ -1127,6 +1135,16 @@ export default function App() {
         <HiddenMediaPlayer
           onExit={() => setViewMode(secretReturnViewRef.current || 'home')}
         />
+      )}
+      {openingBookTitle && (
+        <div className="fixed inset-0 z-50 bg-neutral-900/35 backdrop-blur-xs flex items-center justify-center p-6">
+          <div className="w-full max-w-sm bg-white border border-neutral-200 rounded-2xl shadow-xl">
+            <BookLoadingAnimation
+              title={openingBookTitle}
+              statusLabel="Opening book…"
+            />
+          </div>
+        </div>
       )}
     </div>
   );

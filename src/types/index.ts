@@ -132,6 +132,148 @@ export interface NCTBBook {
   chapters: NCTBChapter[];
 }
 
+export interface SlideTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  color?: string;
+  fontSizePt?: number;
+  fontFamily?: string;
+  highlight?: string;
+  baseline?: number; // superscript/subscript %
+}
+
+export interface SlideTextParagraph {
+  runs: SlideTextRun[];
+  align?: 'left' | 'center' | 'right' | 'justify';
+  bullet?: string | null; // null = explicitly no bullet
+  indentLevel?: number;
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  lineSpacing?: number; // multiplier e.g. 1.2
+}
+
+export interface SlideTableCell {
+  paragraphs: SlideTextParagraph[];
+  fillColor?: string;
+  borderColor?: string;
+  textColor?: string;
+  colSpan?: number;
+  rowSpan?: number;
+  vAlign?: 'top' | 'middle' | 'bottom';
+  bold?: boolean;
+}
+
+export interface SlideShapeElement {
+  id: string;
+  kind: 'shape';
+  x: number; // % of slide width
+  y: number; // % of slide height
+  w: number; // % of slide width
+  h: number; // % of slide height
+  rotation?: number; // deg
+  flipH?: boolean;
+  flipV?: boolean;
+  geom?: string; // OOXML prstGeom e.g. rect, roundRect, ellipse, triangle
+  customPath?: { d: string; viewW: number; viewH: number }; // OOXML a:custGeom SVG path
+  fillColor?: string;
+  fillGradient?: string;
+  fillImageUrl?: string;
+  fillOpacity?: number;
+  strokeColor?: string;
+  strokeWidthPt?: number;
+  strokeDash?: 'solid' | 'dash' | 'dot';
+  boxShadow?: string;
+  vAlign?: 'top' | 'middle' | 'bottom';
+  paddingPx?: [number, number, number, number]; // [top, right, bottom, left] scaled at 96dpi pt
+  paragraphs?: SlideTextParagraph[];
+  zIndex: number;
+}
+
+export interface SlideImageElement {
+  id: string;
+  kind: 'image';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  src: string;
+  geom?: string;
+  crop?: { l: number; t: number; r: number; b: number }; // 0..1 fractions
+  opacity?: number;
+  strokeColor?: string;
+  strokeWidthPt?: number;
+  zIndex: number;
+}
+
+export interface SlideTableElement {
+  id: string;
+  kind: 'table';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  colWidths: number[]; // % of table width
+  rows: Array<{ heightPct: number; cells: SlideTableCell[] }>;
+  zIndex: number;
+}
+
+export interface SlideLineElement {
+  id: string;
+  kind: 'line';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  rotation?: number;
+  strokeColor?: string;
+  strokeWidthPt?: number;
+  strokeDash?: 'solid' | 'dash' | 'dot';
+  headArrow?: boolean;
+  tailArrow?: boolean;
+  zIndex: number;
+}
+
+export type SlideElement =
+  | SlideShapeElement
+  | SlideImageElement
+  | SlideTableElement
+  | SlideLineElement;
+
+export type SlideTransitionType =
+  | 'none'
+  | 'fade'
+  | 'push'
+  | 'wipe'
+  | 'split'
+  | 'reveal'
+  | 'cut'
+  | 'cover'
+  | 'uncover'
+  | 'zoom'
+  | 'dissolve'
+  | 'blinds'
+  | 'checker'
+  | 'circle'
+  | 'diamond'
+  | 'plus'
+  | 'random';
+
+export interface SlideTransition {
+  type: SlideTransitionType;
+  dir?: 'l' | 'r' | 'u' | 'd' | 'horz' | 'vert' | 'in' | 'out';
+  durationMs: number;
+  advanceAfterMs?: number;
+  advanceOnClick?: boolean;
+}
+
 export interface Slide {
   id: string;
   title: string;
@@ -145,6 +287,11 @@ export interface Slide {
   bgGradient?: string;
   backgroundColor?: string;
   backgroundImage?: string;
+  backgroundGradient?: string;
+  elements?: SlideElement[];
+  slideWidthPt?: number; // real slide width in points (default 960pt / 720pt)
+  slideHeightPt?: number;
+  transition?: SlideTransition;
 }
 
 export interface UploadedBook {
@@ -166,6 +313,10 @@ export interface SlideDeck {
   subject: string;
   slides: Slide[];
   aspectRatio?: number;
+  fileName?: string;
+  sourceFilePath?: string;
+  fileSize?: number;
+  layoutVersion?: number;
 }
 
 export interface ClassroomTimer {

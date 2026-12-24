@@ -26,8 +26,16 @@ export interface OcrProgressUpdate {
   partialPages: OcrConvertedPage[];
 }
 
+export type PdfSource =
+  | File
+  | {
+      url: string;
+      fileName: string;
+      fileSize: number;
+    };
+
 export interface ConvertScannedPdfOptions {
-  file: File;
+  file: PdfSource;
   fromPage: number;
   toPage: number;
   lang: OcrLang;
@@ -108,8 +116,57 @@ function cleanOcrText(raw: string): string {
   return normalized.trim();
 }
 
-export function makeBookKey(file: File): string {
-  return `${file.name}_${file.size}`;
+export function isFileSource(source: PdfSource): source is File {
+  return typeof File !== 'undefined' && source instanceof File;
+}
+
+export function makeBookKey(source: PdfSource): string {
+  if (isFileSource(source)) return `${source.name}_${source.size}`;
+  return `${source.fileName}_${source.fileSize}`;
+}
+
+export async function openPdfDocument(
+  source: PdfSource,
+  opts?: { useSystemFonts?: boolean; disableFontFace?: boolean }
+) {
+  if (isFileSource(source)) {
+    const buf = await source.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buf),
+      useSystemFonts: opts?.useSystemFonts ?? true,
+      disableFontFace: opts?.disableFontFace ?? false,
+    });
+    const doc = await loadingTask.promise;
+    return { loadingTask, doc };
+  }
+
+  const absoluteUrl = new URL(source.url, window.location.origin).href;
+  try {
+    const loadingTask = pdfjsLib.getDocument({
+      url: absoluteUrl,
+      rangeChunkSize: 65536,
+      disableAutoFetch: true,
+      disableStream: false,
+      useSystemFonts: opts?.useSystemFonts ?? true,
+      disableFontFace: opts?.disableFontFace ?? false,
+    });
+    const doc = await loadingTask.promise;
+    return { loadingTask, doc };
+  } catch (err) {
+    console.warn('[openPdfDocument] Range streaming failed, retrying direct fetch:', source.url, err);
+    const res = await fetch(absoluteUrl);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} while reading ${source.fileName}`);
+    }
+    const buf = await res.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buf),
+      useSystemFonts: opts?.useSystemFonts ?? true,
+      disableFontFace: opts?.disableFontFace ?? false,
+    });
+    const doc = await loadingTask.promise;
+    return { loadingTask, doc };
+  }
 }
 
 /**
@@ -133,9 +190,7 @@ export async function convertScannedPdfToText(
   } = options;
 
   const bookKey = makeBookKey(file);
-  const buf = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buf), useSystemFonts: true });
-  const doc = await loadingTask.promise;
+  const { loadingTask, doc } = await openPdfDocument(file, { useSystemFonts: true });
 
   const start = Math.max(1, Math.min(fromPage, doc.numPages));
   const end = Math.max(start, Math.min(toPage, doc.numPages));

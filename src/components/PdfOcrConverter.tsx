@@ -22,13 +22,29 @@ import { getPdfPageCount } from '../services/localQuizAI';
 import {
   convertScannedPdfToText,
   downloadConvertedText,
+  isFileSource,
   makeBookKey,
   OcrConvertedPage,
   OcrLang,
   OcrProgressUpdate,
+  PdfSource,
 } from '../services/pdfOcrConverter';
 import { SlidingTabs } from './ui/SlidingTabs';
 import { MagneticButton } from './ui/MagneticButton';
+
+async function resolveBookSource(book: UploadedBook | undefined): Promise<PdfSource | null> {
+  if (!book) return null;
+  if (book.id.startsWith('bundled::')) {
+    const relPath = book.id.slice('bundled::'.length);
+    const url = book.bundledUrl || `/__bundled-books__/file/${encodeURIComponent(relPath)}`;
+    return {
+      url,
+      fileName: book.fileName || relPath.split('/').pop() || 'book.pdf',
+      fileSize: book.fileSize || 0,
+    };
+  }
+  return offlineLibrary.getUploadedBookFile(book.id);
+}
 
 interface PdfOcrConverterProps {
   uploadedBooks: UploadedBook[];
@@ -64,7 +80,7 @@ export const PdfOcrConverter: React.FC<PdfOcrConverterProps> = ({
     initialBookId || uploadedBooks[0]?.id || ''
   );
   const [localFile, setLocalFile] = useState<File | null>(initialFile || null);
-  const [activeFileRef, setActiveFileRef] = useState<File | null>(initialFile || null);
+  const [activeFileRef, setActiveFileRef] = useState<PdfSource | null>(initialFile || null);
   const [pageCount, setPageCount] = useState(0);
   const [cachedCount, setCachedCount] = useState(0);
   const [fromPage, setFromPage] = useState(Math.max(1, initialFromPage));
@@ -95,27 +111,28 @@ export const PdfOcrConverter: React.FC<PdfOcrConverterProps> = ({
     if (initialToPage >= initialFromPage) setToPage(initialToPage);
   }, [initialBookId, initialFile, initialFromPage, initialToPage]);
 
-  // Resolve file handle, page count, and existing offline OCR cache count
+  // Resolve file/stream source, page count, and existing offline OCR cache count
   useEffect(() => {
     let cancelled = false;
     const inspect = async () => {
-      let file: File | null = null;
+      let source: PdfSource | null = null;
       if (sourceKind === 'file') {
-        file = localFile;
+        source = localFile;
       } else if (selectedBookId) {
-        file = await offlineLibrary.getUploadedBookFile(selectedBookId);
+        const book = uploadedBooks.find((b) => b.id === selectedBookId);
+        source = await resolveBookSource(book);
       }
       if (cancelled) return;
-      setActiveFileRef(file);
-      if (!file) {
+      setActiveFileRef(source);
+      if (!source) {
         setPageCount(0);
         setCachedCount(0);
         return;
       }
       try {
         const [count, cached] = await Promise.all([
-          getPdfPageCount(file),
-          offlineLibrary.getOcrPageCountForBook(makeBookKey(file)),
+          getPdfPageCount(source),
+          offlineLibrary.getOcrPageCountForBook(makeBookKey(source)),
         ]);
         if (cancelled) return;
         setPageCount(count);
@@ -133,7 +150,7 @@ export const PdfOcrConverter: React.FC<PdfOcrConverterProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [sourceKind, selectedBookId, localFile]);
+  }, [sourceKind, selectedBookId, localFile, uploadedBooks]);
 
   // Clean abort on unmount
   useEffect(() => {
@@ -158,7 +175,8 @@ export const PdfOcrConverter: React.FC<PdfOcrConverterProps> = ({
     setErrorMsg(null);
     let file = activeFileRef;
     if (!file && sourceKind === 'book' && selectedBookId) {
-      file = await offlineLibrary.getUploadedBookFile(selectedBookId);
+      const book = uploadedBooks.find((b) => b.id === selectedBookId);
+      file = await resolveBookSource(book);
       setActiveFileRef(file);
     }
     if (!file) {
@@ -350,6 +368,7 @@ export const PdfOcrConverter: React.FC<PdfOcrConverterProps> = ({
                 {uploadedBooks.length === 0 && <option value="">No books uploaded</option>}
                 {uploadedBooks.map((b) => (
                   <option key={b.id} value={b.id}>
+                    {b.isBundled ? '[Built-in] ' : ''}
                     {b.title} ({b.grade})
                   </option>
                 ))}
@@ -566,7 +585,12 @@ export const PdfOcrConverter: React.FC<PdfOcrConverterProps> = ({
                 type="button"
                 onClick={() => {
                   soundEffects.playClick(640);
-                  downloadConvertedText(activeFileRef?.name || 'nctb_book.pdf', editableText);
+                  const sourceName = activeFileRef
+                    ? isFileSource(activeFileRef)
+                      ? activeFileRef.name
+                      : activeFileRef.fileName
+                    : 'nctb_book.pdf';
+                  downloadConvertedText(sourceName, editableText);
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-100 text-xs font-medium text-neutral-800 cursor-pointer"
               >

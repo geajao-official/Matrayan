@@ -14,6 +14,7 @@ files:
   - "!node_modules/**/*"
   - "!electron/rcedit-x64.exe"
   - "!electron/installer.iss"
+  - "!electron/Update-MATRAYAN-BOARD.bat"
 extraResources:
   - from: books
     to: books

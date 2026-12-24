@@ -31,8 +31,8 @@ import {
   loadLocalBackgroundImage,
   OFFLINE_BG_STYLES,
 } from '../services/boardBackgroundAI';
-import { SpringToggle } from './ui/SpringToggle';
 import { EclipseToggle } from './ui/EclipseToggle';
+import { AuroraToggle, InkToggle } from './ui/SignatureToggles';
 import { HoldToDeleteButton } from './ui/HoldToDeleteButton';
 import { SlidingTabs } from './ui/SlidingTabs';
 import { UploadMorphButton, UploadMorphPhase } from './ui/UploadMorphButton';
@@ -380,7 +380,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
             </div>
-            <SpringToggle
+            <AuroraToggle
               checked={musicState.enabled}
               onChange={(enabled) => setMusicState(classroomMusic.setEnabled(enabled))}
               label="Toggle classroom background music"
@@ -773,7 +773,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
               </div>
-              <SpringToggle
+              <InkToggle
                 checked={palmRejection}
                 onChange={() => onTogglePalmRejection()}
                 label="Stylus Palm Rejection"
