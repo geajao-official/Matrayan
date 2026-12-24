@@ -19,12 +19,18 @@ import {
   Eraser,
   Minus,
   BrainCircuit,
+  Save,
+  Check,
+  Trash2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { soundEffects } from '../services/audio';
 import { storageService } from '../services/storage';
+import { offlineLibrary } from '../services/offlineLibrary';
 import { UploadedBook } from '../types';
 import { VelocitySlider } from './ui/VelocitySlider';
+
+const AUTO_SAVE_ANNOT_KEY = 'matrayan_pdf_annot_autosave_v1';
 
 type PDFAnnotTool = 'pen' | 'highlighter' | 'eraser';
 
@@ -102,13 +108,13 @@ interface ScrollablePDFPageProps {
   bookPageOffset: number;
   zoomLevel: number;
   availableWidth: number;
-  docId: string;
   isAnnotating: boolean;
   annotTool: PDFAnnotTool;
   autoLine: boolean;
   penColor: string;
-  savedAnnotationsRef: React.MutableRefObject<Record<string, string>>;
+  savedAnnotationsRef: React.MutableRefObject<Record<number, string>>;
   annotationVersion: number;
+  onAnnotationChange: (pageNumber: number, dataUrl: string) => void;
   onBecomeVisible: (pageNumber: number) => void;
   registerEl: (pageNumber: number, el: HTMLDivElement | null) => void;
 }
@@ -119,13 +125,13 @@ const ScrollablePDFPage: React.FC<ScrollablePDFPageProps> = ({
   bookPageOffset,
   zoomLevel,
   availableWidth,
-  docId,
   isAnnotating,
   annotTool,
   autoLine,
   penColor,
   savedAnnotationsRef,
   annotationVersion,
+  onAnnotationChange,
   onBecomeVisible,
   registerEl,
 }) => {
@@ -139,8 +145,6 @@ const ScrollablePDFPage: React.FC<ScrollablePDFPageProps> = ({
   const [nearViewport, setNearViewport] = useState(pageNumber <= 3);
   const [cssSize, setCssSize] = useState({ width: Math.min(820, Math.max(320, availableWidth)), height: 1000 });
   const [isRendering, setIsRendering] = useState(false);
-
-  const pageKey = `${docId}_p${pageNumber}`;
 
   useEffect(() => {
     const el = wrapperRef.current;
@@ -184,16 +188,17 @@ const ScrollablePDFPage: React.FC<ScrollablePDFPageProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const saved = savedAnnotationsRef.current[pageKey];
+    const saved = savedAnnotationsRef.current[pageNumber];
     if (saved) {
       const img = new Image();
       img.onload = () => {
+        if (savedAnnotationsRef.current[pageNumber] !== saved) return;
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       };
       img.src = saved;
     }
-  }, [pageKey, savedAnnotationsRef]);
+  }, [pageNumber, savedAnnotationsRef]);
 
   useEffect(() => {
     restoreAnnotation();
@@ -385,7 +390,9 @@ const ScrollablePDFPage: React.FC<ScrollablePDFPageProps> = ({
     strokePtsRef.current = [];
     snapshotRef.current = null;
     if (canvas && canvas.width > 0 && canvas.height > 0) {
-      savedAnnotationsRef.current[pageKey] = canvas.toDataURL('image/png');
+      const dataUrl = canvas.toDataURL('image/png');
+      savedAnnotationsRef.current[pageNumber] = dataUrl;
+      onAnnotationChange(pageNumber, dataUrl);
     }
   };
 
@@ -465,12 +472,139 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
   const [autoLine, setAutoLine] = useState(true);
   const [penColor, setPenColor] = useState('#dc2626');
   const [annotationVersion, setAnnotationVersion] = useState(0);
+  const [autoSaveAnnots, setAutoSaveAnnots] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(AUTO_SAVE_ANNOT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [savedCount, setSavedCount] = useState(0);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [confirmClearBook, setConfirmClearBook] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{ label: string; run: () => void } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const pageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
   const loadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
-  const savedAnnotationsRef = useRef<Record<string, string>>({});
+  const savedAnnotationsRef = useRef<Record<number, string>>({});
+  const dirtyPagesRef = useRef<Set<number>>(new Set());
+  const loadTokenRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+  const clearConfirmTimerRef = useRef<number | null>(null);
+  const activeBookKeyRef = useRef<string>('');
+  const autoSaveRef = useRef<boolean>(autoSaveAnnots);
   const dragCounterRef = useRef(0);
+
+  useEffect(() => {
+    activeBookKeyRef.current = activeBookKey;
+  }, [activeBookKey]);
+
+  useEffect(() => {
+    autoSaveRef.current = autoSaveAnnots;
+  }, [autoSaveAnnots]);
+
+  const flashSaved = useCallback(() => {
+    setSaveStatus('saved');
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      setSaveStatus('idle');
+      saveTimerRef.current = null;
+    }, 1800);
+  }, []);
+
+  const hydrateAnnotationsForBook = useCallback(async (bookKey: string, token: number) => {
+    savedAnnotationsRef.current = {};
+    dirtyPagesRef.current.clear();
+    setHasUnsavedChanges(false);
+    setConfirmClearBook(false);
+    setSaveStatus('idle');
+    setSavedCount(0);
+    setAnnotationVersion((v) => v + 1);
+
+    if (!bookKey) return;
+    const stored = await offlineLibrary.getPdfAnnotations(bookKey);
+    if (loadTokenRef.current !== token) return;
+    savedAnnotationsRef.current = stored;
+    setSavedCount(Object.keys(stored).length);
+    setAnnotationVersion((v) => v + 1);
+  }, []);
+
+  const savePendingAnnotations = useCallback(async (): Promise<boolean> => {
+    const bookKey = activeBookKeyRef.current;
+    if (!bookKey) return false;
+    const dirty = Array.from(dirtyPagesRef.current);
+    if (dirty.length === 0) {
+      setHasUnsavedChanges(false);
+      flashSaved();
+      return true;
+    }
+
+    const updates: Array<{ pageNumber: number; dataUrl: string }> = [];
+    const deletes: number[] = [];
+    for (const pageNum of dirty) {
+      const dataUrl = savedAnnotationsRef.current[pageNum];
+      if (dataUrl) updates.push({ pageNumber: pageNum, dataUrl });
+      else deletes.push(pageNum);
+    }
+
+    setSaveStatus('saving');
+    await offlineLibrary.savePdfAnnotationsBatch(bookKey, updates, deletes);
+    dirtyPagesRef.current.clear();
+    setHasUnsavedChanges(false);
+    setSavedCount(Object.keys(savedAnnotationsRef.current).length);
+    soundEffects.playWinnerChime();
+    flashSaved();
+    return true;
+  }, [flashSaved]);
+
+  const handleAnnotationChange = useCallback(
+    (pageNumber: number, dataUrl: string) => {
+      setSavedCount(Object.keys(savedAnnotationsRef.current).length);
+      setConfirmClearBook(false);
+      const bookKey = activeBookKeyRef.current;
+      if (autoSaveRef.current && bookKey) {
+        setSaveStatus('saving');
+        offlineLibrary.savePdfAnnotation(bookKey, pageNumber, dataUrl).then(() => {
+          if (activeBookKeyRef.current === bookKey) {
+            dirtyPagesRef.current.delete(pageNumber);
+            setHasUnsavedChanges(dirtyPagesRef.current.size > 0);
+            flashSaved();
+          }
+        });
+      } else {
+        dirtyPagesRef.current.add(pageNumber);
+        setHasUnsavedChanges(true);
+      }
+    },
+    [flashSaved]
+  );
+
+  const toggleAutoSave = useCallback(() => {
+    const next = !autoSaveRef.current;
+    autoSaveRef.current = next;
+    setAutoSaveAnnots(next);
+    soundEffects.playToggle(next);
+    try {
+      localStorage.setItem(AUTO_SAVE_ANNOT_KEY, next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+    if (next && dirtyPagesRef.current.size > 0 && activeBookKeyRef.current) {
+      void savePendingAnnotations();
+    }
+  }, [savePendingAnnotations]);
+
+  const runWithUnsavedGuard = useCallback((label: string, action: () => void) => {
+    if (!autoSaveRef.current && dirtyPagesRef.current.size > 0 && activeBookKeyRef.current) {
+      setPendingAction({ label, run: action });
+      return;
+    }
+    action();
+  }, []);
 
   const registerEl = useCallback((pageNum: number, el: HTMLDivElement | null) => {
     if (el) pageElsRef.current.set(pageNum, el);
@@ -523,6 +657,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
 
       const bookKey = `${source.fileName}_${source.fileSize}`;
       const savedOffset = storageService.getBookPageOffset(bookKey);
+      const token = ++loadTokenRef.current;
+      activeBookKeyRef.current = bookKey;
 
       setActiveFileName(source.fileName);
       setActiveBookKey(bookKey);
@@ -535,6 +671,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
       setPendingUrl(null);
       setPasswordInput('');
       setShowCalibrate(false);
+      setPendingAction(null);
+      void hydrateAnnotationsForBook(bookKey, token);
       soundEffects.playWinnerChime();
     } catch (err: any) {
       const name = err?.name || '';
@@ -571,6 +709,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
           });
           const bookKey = `${source.fileName}_${source.fileSize}`;
           const savedOffset = storageService.getBookPageOffset(bookKey);
+          const token = ++loadTokenRef.current;
+          activeBookKeyRef.current = bookKey;
           setActiveFileName(source.fileName);
           setActiveBookKey(bookKey);
           setActiveBookId(source.id);
@@ -582,6 +722,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
           setPendingUrl(null);
           setPasswordInput('');
           setShowCalibrate(false);
+          setPendingAction(null);
+          void hydrateAnnotationsForBook(bookKey, token);
           soundEffects.playWinnerChime();
         } catch (fallbackErr: any) {
           soundEffects.playError();
@@ -596,7 +738,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [hydrateAnnotationsForBook]);
 
   const loadPDFFile = useCallback(async (file: File, password?: string) => {
     setIsLoading(true);
@@ -626,6 +768,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
 
       const bookKey = `${file.name}_${file.size}`;
       const savedOffset = storageService.getBookPageOffset(bookKey);
+      const token = ++loadTokenRef.current;
+      activeBookKeyRef.current = bookKey;
 
       setActiveFileName(file.name);
       setActiveBookKey(bookKey);
@@ -638,6 +782,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
       setPendingFile(null);
       setPasswordInput('');
       setShowCalibrate(false);
+      setPendingAction(null);
+      void hydrateAnnotationsForBook(bookKey, token);
       soundEffects.playWinnerChime();
     } catch (err: any) {
       soundEffects.playError();
@@ -659,7 +805,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [hydrateAnnotationsForBook]);
 
   useEffect(() => {
     if (initialBookUrl) {
@@ -672,6 +818,8 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
   useEffect(() => {
     return () => {
       loadingTaskRef.current?.destroy().catch(() => {});
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (clearConfirmTimerRef.current !== null) window.clearTimeout(clearConfirmTimerRef.current);
     };
   }, []);
 
@@ -679,11 +827,15 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     setPageInput(String(currentPage + bookPageOffset));
   }, [currentPage, bookPageOffset]);
 
-  const handleCloseDoc = () => {
+  const performCloseDoc = useCallback(() => {
     soundEffects.playClick(500);
+    loadTokenRef.current += 1;
+    activeBookKeyRef.current = '';
     loadingTaskRef.current?.destroy().catch(() => {});
     loadingTaskRef.current = null;
     pdfDoc?.cleanup().catch(() => {});
+    savedAnnotationsRef.current = {};
+    dirtyPagesRef.current.clear();
     setPdfDoc(null);
     setActiveFileName(null);
     setActiveBookKey('');
@@ -697,6 +849,15 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
     setNeedsPassword(false);
     setPendingFile(null);
     setPendingUrl(null);
+    setHasUnsavedChanges(false);
+    setSavedCount(0);
+    setSaveStatus('idle');
+    setConfirmClearBook(false);
+    setPendingAction(null);
+  }, [pdfDoc]);
+
+  const handleCloseDoc = () => {
+    runWithUnsavedGuard('closing this book', performCloseDoc);
   };
 
   const applyBookPageCalibration = (printedPage: number) => {
@@ -722,10 +883,56 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
   };
 
   const clearCurrentAnnotations = () => {
-    const key = `${activeDocId}_p${currentPage}`;
-    delete savedAnnotationsRef.current[key];
+    delete savedAnnotationsRef.current[currentPage];
+    setSavedCount(Object.keys(savedAnnotationsRef.current).length);
     setAnnotationVersion((v) => v + 1);
     soundEffects.playDeleteConfirm();
+    const bookKey = activeBookKeyRef.current;
+    if (autoSaveRef.current && bookKey) {
+      setSaveStatus('saving');
+      offlineLibrary.deletePdfAnnotation(bookKey, currentPage).then(() => {
+        if (activeBookKeyRef.current === bookKey) {
+          dirtyPagesRef.current.delete(currentPage);
+          setHasUnsavedChanges(dirtyPagesRef.current.size > 0);
+          flashSaved();
+        }
+      });
+    } else {
+      dirtyPagesRef.current.add(currentPage);
+      setHasUnsavedChanges(true);
+    }
+  };
+
+  const handleClearBookAnnotations = () => {
+    if (!confirmClearBook) {
+      setConfirmClearBook(true);
+      soundEffects.playClick(520);
+      if (clearConfirmTimerRef.current !== null) {
+        window.clearTimeout(clearConfirmTimerRef.current);
+      }
+      clearConfirmTimerRef.current = window.setTimeout(() => {
+        setConfirmClearBook(false);
+        clearConfirmTimerRef.current = null;
+      }, 3000);
+      return;
+    }
+
+    if (clearConfirmTimerRef.current !== null) {
+      window.clearTimeout(clearConfirmTimerRef.current);
+      clearConfirmTimerRef.current = null;
+    }
+    const bookKey = activeBookKeyRef.current;
+    savedAnnotationsRef.current = {};
+    dirtyPagesRef.current.clear();
+    setHasUnsavedChanges(false);
+    setSavedCount(0);
+    setConfirmClearBook(false);
+    setSaveStatus('idle');
+    setAnnotationVersion((v) => v + 1);
+    soundEffects.playDeleteConfirm();
+    if (bookKey) {
+      void offlineLibrary.clearPdfAnnotationsForBook(bookKey);
+    }
   };
 
   const handleSendCurrentPage = async () => {
@@ -769,7 +976,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
         dragCounterRef.current = 0;
         setIsDraggingFile(false);
         const f = e.dataTransfer.files?.[0];
-        if (f) loadPDFFile(f);
+        if (f) runWithUnsavedGuard('opening another PDF', () => void loadPDFFile(f));
       }}
       className="w-full h-full bg-neutral-100 text-neutral-900 flex flex-col overflow-hidden relative"
     >
@@ -804,7 +1011,7 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) loadPDFFile(f);
+                if (f) runWithUnsavedGuard('opening another PDF', () => void loadPDFFile(f));
                 e.target.value = '';
               }}
             />
@@ -814,9 +1021,12 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
             <select
               value=""
               onChange={(e) => {
-                if (e.target.value) {
-                  soundEffects.playPageFlip();
-                  onOpenUploadedBook(e.target.value);
+                const nextId = e.target.value;
+                if (nextId) {
+                  runWithUnsavedGuard('switching books', () => {
+                    soundEffects.playPageFlip();
+                    onOpenUploadedBook(nextId);
+                  });
                 }
               }}
               className="bg-white border border-neutral-200 text-xs text-neutral-800 rounded-md px-2 py-1 focus:outline-none focus:border-neutral-400 max-w-44"
@@ -1109,10 +1319,99 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
                   type="button"
                   onClick={clearCurrentAnnotations}
                   className="px-2 py-0.5 rounded text-[11px] border border-neutral-200 bg-white hover:bg-neutral-100 text-neutral-700 cursor-pointer"
+                  title="Clear annotations on this page"
                 >
                   Clear p.{currentPage}
                 </button>
+                <div className="h-4 w-px bg-neutral-200 mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => void savePendingAnnotations()}
+                  disabled={saveStatus === 'saving' || (!hasUnsavedChanges && saveStatus === 'idle')}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border transition whitespace-nowrap ${
+                    hasUnsavedChanges
+                      ? 'bg-neutral-900 text-white border-neutral-900 hover:bg-neutral-800 cursor-pointer'
+                      : saveStatus === 'saved'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                      : 'bg-white text-neutral-400 border-neutral-200 cursor-default'
+                  }`}
+                  title={
+                    hasUnsavedChanges
+                      ? 'Save your annotations for this book offline'
+                      : savedCount > 0
+                      ? `${savedCount} annotated page${savedCount === 1 ? '' : 's'} saved`
+                      : 'No annotations to save'
+                  }
+                >
+                  {saveStatus === 'saved' ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <Save className="w-3 h-3" />
+                  )}
+                  <span>
+                    {saveStatus === 'saving'
+                      ? 'Saving…'
+                      : saveStatus === 'saved'
+                      ? 'Saved'
+                      : hasUnsavedChanges
+                      ? 'Save'
+                      : 'Saved'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleAutoSave}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition whitespace-nowrap cursor-pointer ${
+                    autoSaveAnnots
+                      ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                      : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-100'
+                  }`}
+                  title={
+                    autoSaveAnnots
+                      ? 'Auto-save is ON — every stroke saves offline automatically'
+                      : 'Auto-save is OFF — click to save annotations automatically'
+                  }
+                >
+                  {autoSaveAnnots ? 'Auto: On' : 'Auto: Off'}
+                </button>
+                {savedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearBookAnnotations}
+                    className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium transition whitespace-nowrap cursor-pointer ${
+                      confirmClearBook
+                        ? 'bg-red-600 text-white border-red-600 hover:bg-red-700'
+                        : 'bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-100'
+                    }`}
+                    title="Clear all saved annotations in this book"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{confirmClearBook ? 'Confirm?' : `All (${savedCount})`}</span>
+                  </button>
+                )}
               </div>
+            )}
+
+            {!isAnnotating && (hasUnsavedChanges || saveStatus === 'saved') && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasUnsavedChanges) void savePendingAnnotations();
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border transition whitespace-nowrap ${
+                  hasUnsavedChanges
+                    ? 'bg-neutral-900 text-white border-neutral-900 hover:bg-neutral-800 cursor-pointer'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-default'
+                }`}
+                title="Save your book annotations offline"
+              >
+                {saveStatus === 'saved' && !hasUnsavedChanges ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>{hasUnsavedChanges ? 'Save Notes' : 'Notes Saved'}</span>
+              </button>
             )}
 
             <button
@@ -1158,6 +1457,52 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
           </div>
         )}
       </div>
+      )}
+
+      {/* Unsaved Annotations Prompt */}
+      {pendingAction && (
+        <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-neutral-900 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2">
+            <Save className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Save your annotations for this book before {pendingAction.label}?
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={async () => {
+                const action = pendingAction.run;
+                await savePendingAnnotations();
+                setPendingAction(null);
+                action();
+              }}
+              className="px-2.5 py-1 rounded bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-medium cursor-pointer"
+            >
+              Save &amp; Continue
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const action = pendingAction.run;
+                dirtyPagesRef.current.clear();
+                setHasUnsavedChanges(false);
+                setPendingAction(null);
+                action();
+              }}
+              className="px-2.5 py-1 rounded border border-neutral-300 bg-white hover:bg-neutral-100 text-neutral-800 text-xs font-medium cursor-pointer"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingAction(null)}
+              className="px-2 py-1 rounded text-neutral-600 hover:text-neutral-900 text-xs cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Error Banner */}
@@ -1305,13 +1650,13 @@ export const PDFReader: React.FC<PDFReaderProps> = ({
               bookPageOffset={bookPageOffset}
               zoomLevel={zoomLevel}
               availableWidth={availableWidth}
-              docId={activeDocId}
               isAnnotating={isAnnotating}
               annotTool={annotTool}
               autoLine={autoLine}
               penColor={penColor}
               savedAnnotationsRef={savedAnnotationsRef}
               annotationVersion={annotationVersion}
+              onAnnotationChange={handleAnnotationChange}
               onBecomeVisible={setCurrentPage}
               registerEl={registerEl}
             />

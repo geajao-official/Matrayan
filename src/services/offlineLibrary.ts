@@ -1,10 +1,11 @@
 import { NCTBGrade, SlideDeck, UploadedBook } from '../types';
 
 const DB_NAME = 'nctb_smartboard_library_v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_BOOKS = 'books';
 const STORE_DECKS = 'decks';
 const STORE_OCR = 'ocr_pages';
+const STORE_ANNOTATIONS = 'pdf_annotations';
 
 interface StoredBookRecord extends UploadedBook {
   blob: Blob;
@@ -16,6 +17,14 @@ export interface StoredOcrPage {
   pdfPage: number;
   text: string;
   lang: string;
+  updatedAt: number;
+}
+
+export interface StoredPdfAnnotation {
+  key: string; // `${bookKey}::${pageNumber}`
+  bookKey: string;
+  pageNumber: number;
+  dataUrl: string;
   updatedAt: number;
 }
 
@@ -34,6 +43,10 @@ function openLibraryDB(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_OCR)) {
         const ocrStore = db.createObjectStore(STORE_OCR, { keyPath: 'key' });
         ocrStore.createIndex('bookKey', 'bookKey', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_ANNOTATIONS)) {
+        const annotStore = db.createObjectStore(STORE_ANNOTATIONS, { keyPath: 'key' });
+        annotStore.createIndex('bookKey', 'bookKey', { unique: false });
       }
     };
 
@@ -312,14 +325,135 @@ export const offlineLibrary = {
     }
   },
 
+  async savePdfAnnotation(bookKey: string, pageNumber: number, dataUrl: string): Promise<void> {
+    if (!bookKey) return;
+    try {
+      const db = await openLibraryDB();
+      const record: StoredPdfAnnotation = {
+        key: `${bookKey}::${pageNumber}`,
+        bookKey,
+        pageNumber,
+        dataUrl,
+        updatedAt: Date.now(),
+      };
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ANNOTATIONS, 'readwrite');
+        tx.objectStore(STORE_ANNOTATIONS).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn('Failed to save PDF annotation:', err);
+    }
+  },
+
+  async savePdfAnnotationsBatch(
+    bookKey: string,
+    updates: Array<{ pageNumber: number; dataUrl: string }>,
+    deletes: number[] = []
+  ): Promise<void> {
+    if (!bookKey || (updates.length === 0 && deletes.length === 0)) return;
+    try {
+      const db = await openLibraryDB();
+      const now = Date.now();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ANNOTATIONS, 'readwrite');
+        const store = tx.objectStore(STORE_ANNOTATIONS);
+        for (const u of updates) {
+          const record: StoredPdfAnnotation = {
+            key: `${bookKey}::${u.pageNumber}`,
+            bookKey,
+            pageNumber: u.pageNumber,
+            dataUrl: u.dataUrl,
+            updatedAt: now,
+          };
+          store.put(record);
+        }
+        for (const pageNumber of deletes) {
+          store.delete(`${bookKey}::${pageNumber}`);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn('Failed to save PDF annotations batch:', err);
+    }
+  },
+
+  async deletePdfAnnotation(bookKey: string, pageNumber: number): Promise<void> {
+    if (!bookKey) return;
+    try {
+      const db = await openLibraryDB();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ANNOTATIONS, 'readwrite');
+        tx.objectStore(STORE_ANNOTATIONS).delete(`${bookKey}::${pageNumber}`);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn('Failed to delete PDF annotation:', err);
+    }
+  },
+
+  async getPdfAnnotations(bookKey: string): Promise<Record<number, string>> {
+    const result: Record<number, string> = {};
+    if (!bookKey) return result;
+    try {
+      const db = await openLibraryDB();
+      const rows = await new Promise<StoredPdfAnnotation[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_ANNOTATIONS, 'readonly');
+        const idx = tx.objectStore(STORE_ANNOTATIONS).index('bookKey');
+        const req = idx.getAll(IDBKeyRange.only(bookKey));
+        req.onsuccess = () => resolve((req.result as StoredPdfAnnotation[]) || []);
+        req.onerror = () => reject(req.error);
+      });
+      for (const r of rows) {
+        if (r.dataUrl) {
+          result[r.pageNumber] = r.dataUrl;
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to load PDF annotations:', err);
+    }
+    return result;
+  },
+
+  async clearPdfAnnotationsForBook(bookKey: string): Promise<void> {
+    if (!bookKey) return;
+    try {
+      const db = await openLibraryDB();
+      const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_ANNOTATIONS, 'readonly');
+        const idx = tx.objectStore(STORE_ANNOTATIONS).index('bookKey');
+        const req = idx.getAllKeys(IDBKeyRange.only(bookKey));
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      if (keys.length === 0) return;
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ANNOTATIONS, 'readwrite');
+        const store = tx.objectStore(STORE_ANNOTATIONS);
+        keys.forEach((k) => store.delete(k));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (err) {
+      console.warn('Failed to clear PDF annotations for book:', err);
+    }
+  },
+
   async clearAll(): Promise<void> {
     try {
       const db = await openLibraryDB();
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction([STORE_BOOKS, STORE_DECKS, STORE_OCR], 'readwrite');
+        const tx = db.transaction(
+          [STORE_BOOKS, STORE_DECKS, STORE_OCR, STORE_ANNOTATIONS],
+          'readwrite'
+        );
         tx.objectStore(STORE_BOOKS).clear();
         tx.objectStore(STORE_DECKS).clear();
         tx.objectStore(STORE_OCR).clear();
+        tx.objectStore(STORE_ANNOTATIONS).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
